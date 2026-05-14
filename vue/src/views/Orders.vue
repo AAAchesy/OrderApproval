@@ -34,17 +34,9 @@
                   <el-input v-model="newOrder.customer" />
                 </el-form-item>
                 <el-form-item label="金额">
-                  <el-input-number v-model.number="newOrder.amount" :min="0" :controls="true" style="width:100%" />
-                </el-form-item>
-                <el-form-item label="项目">
-                  <div v-for="(it, idx) in newOrder.items" :key="idx" style="display:block;margin-bottom:6px">
-                    <div style="display:flex;gap:8px;align-items:center">
-                      <el-input v-model="it.name" placeholder="名称" style="flex:1" />
-                      <el-input-number v-model.number="it.qty" :min="1" style="width:120px" />
-                      <el-button type="text" @click.prevent="removeItem(idx)">删除</el-button>
-                    </div>
+                  <div :style="amountInputStyle">
+                    <el-input-number v-model.number="newOrder.amount" :min="0" :controls="true" style="width:100%" />
                   </div>
-                  <el-button type="primary" plain @click.prevent="addItem">添加项目</el-button>
                 </el-form-item>
 
                 <el-form-item label="地址">
@@ -64,6 +56,20 @@
                     <div v-for="(a,ai) in newOrder.attachments" :key="ai" style="display:flex;align-items:center;gap:8px">
                       <a :href="a" target="_blank">{{ a }}</a>
                       <el-button type="text" @click.prevent="removeAttachment(ai)">删除</el-button>
+                    </div>
+                  </div>
+                </el-form-item>
+
+                <!-- 项目 放到最后，并让添加按钮纵向堆叠 -->
+                <el-form-item label="项目">
+                  <div class="project-list">
+                    <div v-for="(it, idx) in newOrder.items" :key="idx" class="project-row">
+                      <el-input v-model="it.name" placeholder="名称" class="project-name" />
+                      <el-input-number v-model.number="it.qty" :min="1" class="project-qty" />
+                      <el-button type="text" @click.prevent="removeItem(idx)">删除</el-button>
+                    </div>
+                    <div class="project-add">
+                      <el-button type="primary" plain @click.prevent="addItem">添加项目</el-button>
                     </div>
                   </div>
                 </el-form-item>
@@ -129,6 +135,12 @@ export default {
       const out = {}
       for (const k in sm){ if (Number(k) !== 0) out[k]=sm[k] }
       return out
+    },
+    amountInputStyle(){
+      const val = this.newOrder && (this.newOrder.amount !== undefined && this.newOrder.amount !== null) ? String(this.newOrder.amount) : ''
+      const len = Math.max(1, val.length)
+      const w = Math.min(220, Math.max(80, 18 + len * 12))
+      return { width: w + 'px' }
     },
     modules(){ return this.$store.getters['auth/modules'] },
     user(){ return this.$store.getters['auth/user'] },
@@ -367,4 +379,9 @@ export default {
 .custom-modal{background:white;padding:18px;border-radius:6px;min-width:520px;box-shadow:0 8px 20px rgba(0,0,0,0.15)}
 .custom-modal-header{border-bottom:1px solid #eee;padding-bottom:8px;margin-bottom:8px}
 .custom-modal-footer{border-top:1px solid #eee;margin-top:8px;padding-top:8px}
-</style> 
+
+.project-list{display:block}
+.project-row{display:flex;gap:8px;align-items:center;margin-bottom:8px}
+.project-name{flex:1}
+.project-qty{width:120px}
+.project-add{margin-top:8px}</style> 
