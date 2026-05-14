@@ -1,4 +1,7 @@
 import { createStore } from 'vuex'
+import axios from 'axios'
+
+axios.defaults.withCredentials = true
 
 const statusMap = {
   0: '草稿',
@@ -12,32 +15,49 @@ const statusMap = {
   8: '已驳回'
 }
 
-const roleAllowed = {
-  sales: [0],
-  production: [1],
-  warehouse: [2],
-  finance: [3],
-  manager: [4],
-  rnd: [5],
-  aftersales: [6]
-}
-
 const auth = {
   namespaced: true,
-  state: () => ({ user: null }),
+  state: () => ({ user: null, modules: [] }),
   getters: {
     isLoggedIn: (s) => !!s.user,
-    user: (s) => s.user
+    user: (s) => s.user,
+    modules: (s) => s.modules
   },
   mutations: {
-    setUser(state, user) { state.user = user }
+    setUser(state, user) { state.user = user },
+    setModules(state, modules) { state.modules = modules }
   },
   actions: {
-    login({ commit }, payload) {
-      // simple mock login
-      commit('setUser', { name: payload.username, role: payload.role })
+    async login({ commit }, payload) {
+      try {
+        const res = await axios.post('/api/login/', payload)
+        if (res.data && res.data.user) {
+          // set user from login response first
+          commit('setUser', res.data.user)
+          // fetch modules after login; modules endpoint also returns the authoritative user/role
+          try {
+            const m = await axios.get('/api/modules/')
+            if (m.data && m.data.modules) commit('setModules', m.data.modules)
+            // if modules endpoint supplies user info, use it to update stored user (authoritative)
+            if (m.data && m.data.user) commit('setUser', m.data.user)
+          } catch (e) {
+            commit('setModules', [])
+          }
+          return res.data.user
+        }
+        throw new Error((res.data && res.data.error) || '登录失败')
+      } catch (err) {
+        // normalize error message
+        const msg = err.response && err.response.data && err.response.data.error ? err.response.data.error : (err.message || '登录失败')
+        throw new Error(msg)
+      }
     },
-    logout({ commit }) { commit('setUser', null) }
+
+    async logout({ commit }) {
+      await axios.post('/api/logout/')
+      commit('setUser', null)
+      commit('setModules', [])
+    }
   }
 }
 
@@ -45,48 +65,41 @@ const orders = {
   namespaced: true,
   state: () => ({
     statusMap,
-    list: [
-      { id: 'O-1001', customer: '客户A', items: [{name:'产品X', qty:10}], status: 0, amount: 1200, history: [{by:'系统',action:'创建',status:0, time: Date.now()}] },
-      { id: 'O-1002', customer: '客户B', items: [{name:'产品Y', qty:5}], status: 1, amount: 600, history: [{by:'系统',action:'创建',status:1, time: Date.now()}] }
-    ]
+    list: []
   }),
   getters: {
     all: (s) => s.list,
     byId: (s) => (id) => s.list.find(o => o.id === id)
   },
   mutations: {
-    updateOrder(state, { id, patch }) {
-      const o = state.list.find(x=>x.id===id)
-      if (o) Object.assign(o, patch)
-    },
-    pushHistory(state, { id, entry }) {
-      const o = state.list.find(x=>x.id===id)
-      if (o) o.history.push(entry)
+    setList(state, list) { state.list = list },
+    updateOrder(state, order) {
+      const idx = state.list.findIndex(x=>x.id===order.id)
+      if (idx !== -1) state.list.splice(idx, 1, order)
+      else state.list.push(order)
     },
     addOrder(state, order) { state.list.push(order) }
   },
   actions: {
-    transition({ commit, state, rootGetters }, { id, actionName }) {
-      // simple state machine based on actionName
-      const order = state.list.find(o=>o.id===id)
-      const user = rootGetters['auth/user']
-      if (!order) return
-      const time = Date.now()
-      // mapping some example actions
-      let nextStatus = null
-      if (actionName === 'submit') nextStatus = 1
-      if (actionName === 'produce_done') nextStatus = 2
-      if (actionName === 'warehouse_shipped') nextStatus = 3
-      if (actionName === 'finance_ok') nextStatus = 4
-      if (actionName === 'manager_approve') nextStatus = 5
-      if (actionName === 'rnd_done') nextStatus = 6
-      if (actionName === 'finish') nextStatus = 7
-      if (actionName === 'reject') nextStatus = 8
-
-      if (nextStatus !== null) {
-        commit('updateOrder', { id, patch: { status: nextStatus } })
-        commit('pushHistory', { id, entry: { by: user ? user.name : '未知', action: actionName, status: nextStatus, time } })
-      }
+    async fetchAll({ commit }){
+      const res = await axios.get('/api/orders/')
+      commit('setList', res.data.orders)
+      return res.data.orders
+    },
+    async fetchById({ commit }, id){
+      const res = await axios.get(`/api/orders/${id}/`)
+      return res.data.order
+    },
+    async create({ commit }, payload){
+      // payload: { customer, amount, items }
+      const res = await axios.post('/api/orders/', payload)
+      if (res.data && res.data.order) commit('addOrder', res.data.order)
+      return res.data.order
+    },
+    async transition({ commit }, { id, actionName }){
+      const res = await axios.post('/api/order/action/', { id, actionName })
+      if (res.data && res.data.order) commit('updateOrder', res.data.order)
+      return res.data.order
     }
   }
 }

@@ -16,7 +16,20 @@ Including another URLconf
 """
 from django.contrib import admin
 from django.urls import path
+from . import views
 
 urlpatterns = [
     path('admin/', admin.site.urls),
+    # API endpoints used by frontend
+    path('api/register/', views.register_view),
+    path('api/login/', views.login_view),
+    path('api/logout/', views.logout_view),
+    path('api/modules/', views.modules_view),
+    path('api/orders/', views.orders_list),
+    path('api/orders/<str:order_id>/', views.order_detail),
+    path('api/order/action/', views.order_action),
+    # developer helper to import orders_data.json into DB (POST, staff only)
+    path('api/import_orders/', views.import_orders_view),
+    # temporary helper to set current user's role
+    path('api/set_role/', views.set_role_view),
 ]

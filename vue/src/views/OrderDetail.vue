@@ -1,6 +1,6 @@
 <template>
   <div>
-    <el-card>
+    <el-card v-if="order">
       <div style="display:flex;justify-content:space-between;align-items:center">
         <div>
           <h3>{{ order.id }} - {{ order.customer }}</h3>
@@ -30,40 +30,50 @@
         <el-timeline-item v-for="(h,idx) in order.history" :key="idx">{{ formatHistory(h) }}</el-timeline-item>
       </el-timeline>
     </el-card>
+    <div v-else>
+      <el-skeleton rows="4" animated />
+    </div>
   </div>
 </template>
 
 <script>
-import { mapGetters, mapActions } from 'vuex'
+import { mapActions } from 'vuex'
 export default {
-  data(){ return { } },
+  data(){ return { order:null } },
   computed: {
-    ...mapGetters('orders', ['byId']),
-    order(){ return this.byId(this.$route.params.id) || { items:[], history:[], status:0 } },
     statusMap(){ return this.$store.state.orders.statusMap },
     user(){ return this.$store.getters['auth/user'] },
-    actionButtons() {
-      const role = this.user ? this.user.role : null
+    actionButtons(){
+      if (!this.order) return []
+      const role = this.user && this.user.role
       const s = this.order.status
       const buttons = []
-      if (role === 'sales' && s === 0) buttons.push({ label:'提交生产', action:'submit', name:'submit' })
-      if (role === 'production' && s === 1) buttons.push({ label:'生产完成', action:'produce_done', name:'produce_done' })
-      if (role === 'warehouse' && s === 2) buttons.push({ label:'发货并提交财务', action:'warehouse_shipped', name:'warehouse_shipped' })
-      if (role === 'finance' && s === 3) buttons.push({ label:'财务确认', action:'finance_ok', name:'finance_ok' })
-      if (role === 'manager' && s === 4) buttons.push({ label:'总经理审批', action:'manager_approve', name:'manager_approve' })
-      if (role === 'rnd' && s === 5) buttons.push({ label:'研发处理完成', action:'rnd_done', name:'rnd_done' })
-      if (role === 'aftersales' && s === 6) buttons.push({ label:'售后完成', action:'finish', name:'finish' })
-      buttons.push({ label:'驳回', action:'reject', name:'reject' })
+      // finance: when status==3 show approve/reject
+      if (role === 'finance' && s === 3){
+        buttons.push({ name:'approve', label:'审核通过', action:'finance_ok' })
+        buttons.push({ name:'reject', label:'审核驳回', action:'reject' })
+      }
+      // manager: when status==4 show approve/reject
+      if (role === 'manager' && s === 4){
+        buttons.push({ name:'approve', label:'审核通过', action:'manager_approve' })
+        buttons.push({ name:'reject', label:'审核驳回', action:'reject' })
+      }
       return buttons
     }
   },
   methods: {
-    ...mapActions('orders', ['transition']),
+    ...mapActions('orders', ['fetchById','transition']),
     formatHistory(h){ const d=new Date(h.time); return `${d.toLocaleString()} - ${h.by} - ${h.action} -> ${this.statusMap[h.status]}` },
-    doAction(action){ this.transition({ id: this.order.id, actionName: action }) }
+    async doAction(action){
+      if (!this.order) return
+      await this.transition({ id: this.order.id, actionName: action })
+      // refresh
+      this.order = await this.fetchById(this.order.id)
+    }
   },
-  watch: {
-    '$store.state.orders.list': { handler(){}, deep:true }
+  async mounted(){
+    const id = this.$route.params.id
+    this.order = await this.fetchById(id)
   }
 }
 </script>

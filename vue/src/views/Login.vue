@@ -19,8 +19,11 @@
           <el-option label="售后" value="aftersales" />
         </el-select>
       </el-form-item>
-      <el-form-item>
+      <el-form-item style="text-align:center">
         <el-button type="primary" :loading="loading" style="width:70%" @click="handleLogin">登录</el-button>
+      </el-form-item>
+      <el-form-item style="text-align:center;margin-top:6px">
+        <el-button type="default" style="width:70%" @click="$router.push({ name: 'Register' })">注册新用户</el-button>
       </el-form-item>
     </el-form>
   </el-card>
@@ -39,10 +42,11 @@ export default {
       if (!this.form.password) return this.$message.error('请输入密码')
       this.loading = true
       try {
-        await this.doLogin({ username: this.form.username, role: this.form.role })
+        await this.doLogin({ username: this.form.username, password: this.form.password })
         this.$router.push({ name: 'Orders' })
       } catch (err) {
-        this.$message.error('登录失败')
+        const msg = (err && err.message) ? err.message : (err.response && err.response.data && err.response.data.error) || '登录失败'
+        this.$message.error(msg)
       } finally {
         this.loading = false
       }

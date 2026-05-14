@@ -1,0 +1,335 @@
+import json
+import os
+from django.http import JsonResponse, HttpResponseBadRequest, HttpResponseForbidden
+from django.views.decorators.csrf import csrf_exempt
+from django.views.decorators.http import require_http_methods
+from django.conf import settings
+
+from .models import Order
+
+STATUS_MAP = {
+    0: '草稿',
+    1: '待生产处理',
+    2: '待仓库处理',
+    3: '待财务审核',
+    4: '待总经理审批',
+    5: '待研发处理',
+    6: '待售后跟进',
+    7: '已完成',
+    8: '已驳回'
+}
+
+MODULES = [
+    {"id":"sales","name":"销售申请模块","role":"sales","content":"工单录入"},
+    {"id":"production","name":"生产进度模块","role":"production","content":"工单查看"},
+    {"id":"warehouse","name":"仓库发货模块","role":"warehouse","content":"申请单/快递单查看"},
+    {"id":"finance","name":"财务审核模块","role":"finance","content":"合同文件查看、合同款到账状态、快递费核对"},
+    {"id":"manager","name":"总经理审批模块","role":"manager","content":"合同文件查看、合同款到账状态"},
+    {"id":"rnd","name":"研发账号模块","role":"rnd","content":"研发相关"},
+    {"id":"aftersales","name":"售后跟进模块","role":"aftersales","content":"联系客户、更新售后状态"}
+]
+
+
+def _ensure_sample():
+    # populate DB with two sample orders if none exist
+    if Order.objects.count() == 0:
+        Order.objects.create(id='O-1001', customer='客户A', items=[{'name':'产品X','qty':10}], status=0, amount=1200, history=[{'by':'系统','action':'创建','status':0,'time':0}])
+        Order.objects.create(id='O-1002', customer='客户B', items=[{'name':'产品Y','qty':5}], status=1, amount=600, history=[{'by':'系统','action':'创建','status':1,'time':0}])
+
+
+from django.contrib.auth import authenticate, login as dj_login, logout as dj_logout
+from django.contrib.auth.models import User
+
+
+@csrf_exempt
+@require_http_methods(["POST"])
+def login_view(request):
+    # parse JSON body, or fall back to form-encoded POST data
+    payload = {}
+    if request.content_type and 'application/json' in request.content_type:
+        try:
+            payload = json.loads(request.body.decode() or '{}')
+        except Exception:
+            return HttpResponseBadRequest('invalid json')
+    else:
+        # support form submissions (x-www-form-urlencoded) from curl or browsers
+        payload = {k: v for k, v in request.POST.items()}
+
+    username = payload.get('username')
+    password = payload.get('password')
+    if not username or not password:
+        return HttpResponseBadRequest('username and password required')
+    user = authenticate(request, username=username, password=password)
+    if user is None:
+        return JsonResponse({'ok': False, 'error': 'invalid credentials'}, status=401)
+    dj_login(request, user)
+    # try to get role from user.first_name
+    role = user.first_name or ''
+    request.session['user'] = {'name': user.username, 'role': role}
+    return JsonResponse({'ok': True, 'user': request.session['user']})
+
+
+@csrf_exempt
+@require_http_methods(["POST"])
+def logout_view(request):
+    dj_logout(request)
+    request.session.flush()
+    return JsonResponse({'ok': True})
+
+
+@require_http_methods(["GET"])
+def modules_view(request):
+    # Prefer role information stored in session (set at login/register) because it reflects
+    # the frontend-selected/registered role. Fallback to authenticated user's first_name.
+    user_sess = request.session.get('user')
+    if user_sess:
+        role = user_sess.get('role')
+        name = user_sess.get('name')
+    elif request.user.is_authenticated:
+        role = request.user.first_name
+        name = request.user.username
+    else:
+        return HttpResponseForbidden('login required')
+    visible = [m for m in MODULES if m['role'] == role]
+    return JsonResponse({'modules': visible, 'user': {'name': name, 'role': role}})
+
+
+@csrf_exempt
+def orders_list(request):
+    # support GET for listing and POST for creating new orders (sales)
+    if request.method == 'GET':
+        if not request.user.is_authenticated and not request.session.get('user'):
+            return HttpResponseForbidden('login required')
+        _ensure_sample()
+        # determine role
+            # prefer session role if present
+        user_sess = request.session.get('user')
+        if user_sess:
+            role = user_sess.get('role')
+        elif request.user.is_authenticated:
+            role = request.user.first_name
+        else:
+            return HttpResponseForbidden('login required')
+        role_to_status = {
+            'sales': [0],
+            'production': [1],
+            'warehouse': [2],
+            'finance': [3],
+            'manager': [4],
+            'rnd': [5],
+            'aftersales': [6]
+        }
+        wants = role_to_status.get(role)
+        if wants is None:
+            filtered_qs = Order.objects.none()
+        else:
+            filtered_qs = Order.objects.filter(status__in=wants)
+        filtered = [o.to_dict() for o in filtered_qs]
+        return JsonResponse({'orders': filtered, 'status_map': STATUS_MAP})
+
+    elif request.method == 'POST':
+        # create a new order (sales)
+        payload = {}
+        if request.content_type and 'application/json' in request.content_type:
+            try:
+                payload = json.loads(request.body.decode() or '{}')
+            except Exception:
+                return HttpResponseBadRequest('invalid json')
+        else:
+            payload = {k: v for k, v in request.POST.items()}
+        username = None
+        if request.user.is_authenticated:
+            username = request.user.username
+            role = request.user.first_name
+        else:
+            user = request.session.get('user')
+            if not user:
+                return HttpResponseForbidden('login required')
+            username = user.get('name')
+            role = user.get('role')
+        if role != 'sales':
+            return HttpResponseForbidden('only sales can create orders')
+        # simple validation
+        customer = payload.get('customer') or payload.get('name') or '客户'
+        amount = payload.get('amount') or 0
+        items = payload.get('items') or []
+        # generate id using DB count
+        base = 1000 + Order.objects.count() + 1
+        oid = f'O-{base}'
+        order = Order.objects.create(id=oid, customer=customer, items=items, status=1, amount=int(amount), history=[{'by': username, 'action': 'create_submit', 'status': 1, 'time': 0}])
+        return JsonResponse({'ok': True, 'order': order.to_dict()})
+
+    return HttpResponseBadRequest('method not allowed')
+
+
+@require_http_methods(["GET"])
+def order_detail(request, order_id):
+    if not request.user.is_authenticated and not request.session.get('user'):
+        return HttpResponseForbidden('login required')
+    _ensure_sample()
+    try:
+        o = Order.objects.get(pk=order_id)
+        return JsonResponse({'order': o.to_dict(), 'status_map': STATUS_MAP})
+    except Order.DoesNotExist:
+        return JsonResponse({'error': 'not found'}, status=404)
+
+
+@csrf_exempt
+@require_http_methods(["POST"])
+def order_action(request):
+    # determine acting user and role
+    name = None
+    role = None
+    # prefer session user info when available
+    user_sess = request.session.get('user')
+    if user_sess:
+        name = user_sess.get('name')
+        role = user_sess.get('role')
+    elif request.user.is_authenticated:
+        name = request.user.username
+        role = request.user.first_name
+    else:
+        return HttpResponseForbidden('login required')
+    payload = {}
+    if request.content_type and 'application/json' in request.content_type:
+        try:
+            payload = json.loads(request.body.decode() or '{}')
+        except Exception:
+            return HttpResponseBadRequest('invalid json')
+    else:
+        payload = {k: v for k, v in request.POST.items()}
+
+    order_id = payload.get('id')
+    action = payload.get('actionName') or payload.get('action')
+    if not order_id or not action:
+        return HttpResponseBadRequest('id and actionName required')
+
+    mapping = {
+        'submit': 1,
+        'produce_done': 2,
+        'warehouse_shipped': 3,
+        'finance_ok': 4,
+        'manager_approve': 5,
+        'rnd_done': 6,
+        'finish': 7,
+        'reject': 8
+    }
+    # allowed actions by role
+    allowed = {
+        'sales': ['submit'],
+        'production': ['produce_done'],
+        'warehouse': ['warehouse_shipped'],
+        'finance': ['finance_ok', 'reject'],
+        'manager': ['manager_approve', 'reject'],
+        'rnd': ['rnd_done'],
+        'aftersales': ['finish']
+    }
+    try:
+        o = Order.objects.get(pk=order_id)
+    except Order.DoesNotExist:
+        return JsonResponse({'error': 'not found'}, status=404)
+    permitted = allowed.get(role, [])
+    if action not in permitted:
+        return HttpResponseForbidden('action not permitted for your role')
+    next_status = mapping.get(action)
+    if next_status is None:
+        return HttpResponseBadRequest('unknown action')
+    # update
+    o.status = next_status
+    hist = o.history or []
+    hist.append({'by': name, 'action': action, 'status': next_status, 'time': 0})
+    o.history = hist
+    o.save()
+    return JsonResponse({'ok': True, 'order': o.to_dict()})
+
+
+@csrf_exempt
+@require_http_methods(["POST"])
+def import_orders_view(request):
+    # development helper: import orders from orders_data.json into DB
+    # restrict to staff users
+    if not (request.user.is_authenticated and request.user.is_staff):
+        return HttpResponseForbidden('staff required')
+    path = os.path.join(os.path.dirname(__file__), 'orders_data.json')
+    if not os.path.exists(path):
+        return JsonResponse({'ok': False, 'error': 'orders_data.json not found'}, status=400)
+    with open(path, 'r', encoding='utf-8') as f:
+        try:
+            data = json.load(f)
+        except Exception as e:
+            return JsonResponse({'ok': False, 'error': 'invalid json in file: %s' % str(e)}, status=400)
+    created = 0
+    for o in data:
+        if Order.objects.filter(pk=o.get('id')).exists():
+            continue
+        Order.objects.create(id=o.get('id'), customer=o.get('customer',''), amount=o.get('amount',0), status=o.get('status',0), items=o.get('items',[]), history=o.get('history',[]))
+        created += 1
+    return JsonResponse({'ok': True, 'created': created})
+
+
+# registration
+@csrf_exempt
+@require_http_methods(["POST"])
+def register_view(request):
+    payload = {}
+    if request.content_type and 'application/json' in request.content_type:
+        try:
+            payload = json.loads(request.body.decode() or '{}')
+        except Exception:
+            return HttpResponseBadRequest('invalid json')
+    else:
+        payload = {k: v for k, v in request.POST.items()}
+
+    username = payload.get('username')
+    password = payload.get('password')
+    role = payload.get('role')
+    if not username or not password or not role:
+        return HttpResponseBadRequest('username, password and role required')
+    if User.objects.filter(username=username).exists():
+        return JsonResponse({'ok': False, 'error': 'user exists'}, status=400)
+    try:
+        user = User.objects.create_user(username=username, password=password)
+        user.first_name = role
+        user.save()
+    except Exception as e:
+        # return error message to frontend to aid debugging
+        return JsonResponse({'ok': False, 'error': str(e)}, status=500)
+    # auto login
+    dj_login(request, user)
+    request.session['user'] = {'name': user.username, 'role': role}
+    return JsonResponse({'ok': True, 'user': request.session['user']})
+
+
+@csrf_exempt
+@require_http_methods(["POST"])
+def set_role_view(request):
+    """Development helper: allow a logged-in user to set their role (updates User.first_name and session).
+    This is temporary and intended for development only."""
+    if not request.user.is_authenticated and not request.session.get('user'):
+        return HttpResponseForbidden('login required')
+    payload = {}
+    if request.content_type and 'application/json' in request.content_type:
+        try:
+            payload = json.loads(request.body.decode() or '{}')
+        except Exception:
+            return HttpResponseBadRequest('invalid json')
+    else:
+        payload = {k: v for k, v in request.POST.items()}
+    role = payload.get('role')
+    allowed_roles = {m['role'] for m in MODULES}
+    if role not in allowed_roles:
+        return HttpResponseBadRequest('invalid role')
+    # update authenticated user if present
+    if request.user.is_authenticated:
+        u = request.user
+        u.first_name = role
+        u.save()
+        request.session['user'] = {'name': u.username, 'role': role}
+        return JsonResponse({'ok': True, 'user': {'name': u.username, 'role': role}})
+    # otherwise update session entry
+    user_sess = request.session.get('user')
+    if user_sess:
+        user_sess['role'] = role
+        request.session['user'] = user_sess
+        return JsonResponse({'ok': True, 'user': user_sess})
+    return HttpResponseForbidden('login required')
