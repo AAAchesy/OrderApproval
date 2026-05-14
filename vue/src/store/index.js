@@ -4,6 +4,7 @@ import axios from 'axios'
 axios.defaults.withCredentials = true
 
 const statusMap = {
+  0: '待提交',
   1: '待生产处理',
   2: '待仓库处理',
   3: '待财务审核',
@@ -14,17 +15,34 @@ const statusMap = {
   8: '已驳回'
 }
 
+// load persisted auth if any
+let savedUser = null
+let savedModules = []
+try {
+  savedUser = JSON.parse(localStorage.getItem('oa_user') || 'null')
+  savedModules = JSON.parse(localStorage.getItem('oa_modules') || 'null') || []
+} catch (e) {
+  savedUser = null
+  savedModules = []
+}
+
 const auth = {
   namespaced: true,
-  state: () => ({ user: null, modules: [] }),
+  state: () => ({ user: savedUser, modules: savedModules }),
   getters: {
     isLoggedIn: (s) => !!s.user,
     user: (s) => s.user,
     modules: (s) => s.modules
   },
   mutations: {
-    setUser(state, user) { state.user = user },
-    setModules(state, modules) { state.modules = modules }
+    setUser(state, user) {
+      state.user = user
+      try { localStorage.setItem('oa_user', JSON.stringify(user)) } catch (e) {}
+    },
+    setModules(state, modules) {
+      state.modules = modules
+      try { localStorage.setItem('oa_modules', JSON.stringify(modules)) } catch (e) {}
+    }
   },
   actions: {
     async login({ commit }, payload) {
@@ -56,6 +74,7 @@ const auth = {
       await axios.post('/api/logout/')
       commit('setUser', null)
       commit('setModules', [])
+      try { localStorage.removeItem('oa_user'); localStorage.removeItem('oa_modules') } catch (e) {}
     }
   }
 }
@@ -72,6 +91,7 @@ const orders = {
   },
   mutations: {
     setList(state, list) { state.list = list },
+    setStatusMap(state, map) { state.statusMap = map },
     updateOrder(state, order) {
       const idx = state.list.findIndex(x=>x.id===order.id)
       if (idx !== -1) state.list.splice(idx, 1, order)
@@ -83,6 +103,7 @@ const orders = {
     async fetchAll({ commit }){
       const res = await axios.get('/api/orders/')
       commit('setList', res.data.orders)
+      if (res.data && res.data.status_map) commit('setStatusMap', res.data.status_map)
       return res.data.orders
     },
     async fetchById({ commit }, id){

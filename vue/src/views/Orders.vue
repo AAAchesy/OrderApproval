@@ -13,7 +13,7 @@
           <div style="display:flex;gap:12px;align-items:center">
             <el-input v-model="q" placeholder="搜索订单或客户" clearable style="width:260px" />
             <el-select v-model="statusFilter" multiple placeholder="状态" clearable style="width:220px">
-              <el-option v-for="(label,key) in statusMap" :key="key" :label="label" :value="Number(key)" />
+              <el-option v-for="(label,key) in statusOptions" :key="key" :label="label" :value="Number(key)" />
             </el-select>
             <el-button v-if="(user && user.role==='sales')" type="primary" @click="createDemo">工单录入</el-button>
           </div>
@@ -48,6 +48,7 @@
             </div>
             <div class="custom-modal-footer" style="text-align:right;padding-top:12px">
               <el-button @click="createDialog=false">取消</el-button>
+              <el-button @click="submitDraft" style="margin:0 8px">暂存</el-button>
               <el-button type="primary" @click="submitCreateOrUpdate">提交</el-button>
             </div>
           </div>
@@ -67,7 +68,13 @@
             </el-table-column>
             <el-table-column label="操作">
               <template #default="{ row }">
-                <el-button v-if="user && roleStatuses.includes(row.status)" size="small" @click="goDetail(row)">查看</el-button>
+                <!-- for saved (待提交) orders, sales can modify or submit -->
+                <template v-if="user && user.role==='sales' && row.status===0">
+                  <el-button size="small" @click="openEdit(row)">修改</el-button>
+                  <el-button size="small" type="primary" style="margin-left:8px" @click="submitFromRow(row)">提交</el-button>
+                </template>
+                <!-- existing behavior for other statuses -->
+                <el-button v-else-if="user && roleStatuses.includes(row.status)" size="small" @click="goDetail(row)">查看</el-button>
                 <el-button v-if="user && user.role==='sales' && row.status===8" size="small" @click="openEdit(row)" style="margin-left:8px">修改</el-button>
               </template>
             </el-table-column>
@@ -86,12 +93,20 @@ export default {
   computed: {
     ...mapGetters('orders', ['all']),
     statusMap() { return this.$store.state.orders.statusMap },
+    statusOptions(){
+      const sm = this.statusMap || {}
+      // ensure sales sees all, others don't see status 0
+      if (this.user && this.user.role === 'sales') return sm
+      const out = {}
+      for (const k in sm){ if (Number(k) !== 0) out[k]=sm[k] }
+      return out
+    },
     modules(){ return this.$store.getters['auth/modules'] },
     user(){ return this.$store.getters['auth/user'] },
     // role-specific statuses that this user should handle
     roleStatuses(){
       const map = {
-        'sales': [8],
+        'sales': [0,8],
         'production': [1],
         'warehouse': [2],
         'finance': [3],
@@ -170,7 +185,7 @@ export default {
         if (Number(this.newOrder.amount) < 0) return this.$message.error('金额不能为负数')
         const items = (this.newOrder.items && this.newOrder.items.length) ? this.newOrder.items.map(i=>({ name: (i.name||'产品'), qty: Number(i.qty) || 1 })) : []
         if (items.length === 0) return this.$message.error('请至少添加一个项目')
-        const payload = { customer: this.newOrder.customer || '客户', amount: this.newOrder.amount || 0, items }
+        const payload = { customer: this.newOrder.customer || '客户', amount: this.newOrder.amount || 0, items, status: 1 }
         const created = await this.create(payload)
         this.createDialog = false
         this.newOrder = { id:'', customer:'', amount:0, items:[] }
@@ -198,7 +213,7 @@ export default {
           if (Number(this.newOrder.amount) < 0) return this.$message.error('金额不能为负数')
           const items = (this.newOrder.items && this.newOrder.items.length) ? this.newOrder.items.map(i=>({ name: (i.name||'产品'), qty: Number(i.qty) || 1 })) : []
           if (items.length === 0) return this.$message.error('请至少添加一个项目')
-          const updated = await this.$store.dispatch('orders/update', { id: this.editingId, customer: this.newOrder.customer, amount: this.newOrder.amount, items })
+          const updated = await this.$store.dispatch('orders/update', { id: this.editingId, customer: this.newOrder.customer, amount: this.newOrder.amount, items, status: 1 })
           this.$message.success('订单已修改并提交，进入待生产处理')
           this.createDialog = false
           this.editMode = false
@@ -211,6 +226,40 @@ export default {
       } else {
         // create
         await this.submitCreate()
+      }
+    },
+
+    async submitFromRow(row){
+      try{
+        const updated = await this.$store.dispatch('orders/update', { id: row.id, status: 1 })
+        this.$message.success('订单已提交')
+        await this.fetchAll()
+      } catch(e){
+        const msg = (e.response && e.response.data && e.response.data.error) ? e.response.data.error : (e.message || '提交失败')
+        this.$message.error(msg)
+      }
+    },
+
+    async submitDraft(){
+      try{
+        const items = (this.newOrder.items && this.newOrder.items.length) ? this.newOrder.items.map(i=>({ name: (i.name||'产品'), qty: Number(i.qty) || 1 })) : []
+        if (items.length === 0) return this.$message.error('请至少添加一个项目')
+        if (this.editMode){
+          const updated = await this.$store.dispatch('orders/update', { id: this.editingId, customer: this.newOrder.customer, amount: this.newOrder.amount, items, status: 0 })
+          this.$message.success('订单已暂存')
+        } else {
+          const payload = { customer: this.newOrder.customer || '客户', amount: this.newOrder.amount || 0, items, status: 0 }
+          const created = await this.create(payload)
+          this.$message.success('工单已暂存')
+        }
+        this.createDialog = false
+        this.editMode = false
+        this.editingId = null
+        this.newOrder = { id:'', customer:'', amount:0, items:[] }
+        await this.fetchAll()
+      } catch(e){
+        const msg = (e.response && e.response.data && e.response.data.error) ? e.response.data.error : (e.message || '暂存失败')
+        this.$message.error(msg)
       }
     },
 

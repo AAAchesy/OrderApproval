@@ -8,6 +8,7 @@ from django.conf import settings
 from .models import Order
 
 STATUS_MAP = {
+    0: '待提交',
     1: '待生产处理',
     2: '待仓库处理',
     3: '待财务审核',
@@ -104,12 +105,6 @@ def orders_list(request):
         if not request.user.is_authenticated and not request.session.get('user'):
             return HttpResponseForbidden('login required')
         _ensure_sample()
-        # remove legacy draft orders (status 0) to clean old state
-        try:
-            Order.objects.filter(status=0).delete()
-        except Exception:
-            # ignore if table doesn't exist yet (migrations not applied)
-            pass
         # determine role
             # prefer session role if present
         user_sess = request.session.get('user')
@@ -121,8 +116,15 @@ def orders_list(request):
             return HttpResponseForbidden('login required')
             # return ALL orders; frontend will filter and auto-select role-specific statuses
         qs = Order.objects.all().order_by('created_at')
+        # hide '待提交' (status 0) from non-sales users
+        if role != 'sales':
+            qs = qs.exclude(status=0)
         filtered = [o.to_dict() for o in qs]
-        return JsonResponse({'orders': filtered, 'status_map': STATUS_MAP})
+        # for non-sales users, remove status 0 from status_map sent to frontend
+        sm = {k: v for k, v in STATUS_MAP.items()}
+        if role != 'sales' and 0 in sm:
+            sm.pop(0, None)
+        return JsonResponse({'orders': filtered, 'status_map': sm})
 
     elif request.method == 'POST':
         # create a new order (sales)
@@ -150,6 +152,13 @@ def orders_list(request):
         customer = payload.get('customer') or payload.get('name') or '客户'
         amount = payload.get('amount') or 0
         items = payload.get('items') or []
+        # allow caller to specify status: 0 (save) or 1 (submit)
+        try:
+            status = int(payload.get('status', 1))
+        except Exception:
+            status = 1
+        if status not in (0, 1):
+            status = 1
         # generate id using DB count but ensure uniqueness (loop if needed)
         base = 1000 + Order.objects.count() + 1
         # loop until an unused id is found
@@ -159,7 +168,8 @@ def orders_list(request):
                 break
             base += 1
         try:
-            order = Order.objects.create(id=oid, customer=customer, items=items, status=1, amount=int(amount), history=[{'by': username, 'action': 'create_submit', 'status': 1, 'time': 0}])
+            action_name = 'create_submit' if status == 1 else 'create_save'
+            order = Order.objects.create(id=oid, customer=customer, items=items, status=status, amount=int(amount), history=[{'by': username, 'action': action_name, 'status': status, 'time': 0}])
         except Exception as e:
             # return helpful error instead of 500 stack
             return JsonResponse({'ok': False, 'error': str(e)}, status=500)
@@ -203,6 +213,7 @@ def update_order_view(request):
     customer = payload.get('customer')
     amount = payload.get('amount')
     items = payload.get('items')
+    status = payload.get('status')
     if customer is not None:
         o.customer = customer
     if amount is not None:
@@ -212,10 +223,16 @@ def update_order_view(request):
             pass
     if items is not None:
         o.items = items
-    # set status back to waiting production
-    o.status = 1
+    # allow sales to save as draft (0) or submit (1); default to 1 when unspecified
+    try:
+        st = int(status) if status is not None else 1
+    except Exception:
+        st = 1
+    if st not in (0, 1):
+        st = 1
+    o.status = st
     hist = o.history or []
-    hist.append({'by': name, 'action': 'modify_submit', 'status': 1, 'time': 0})
+    hist.append({'by': name, 'action': ('modify_save' if st==0 else 'modify_submit'), 'status': st, 'time': 0})
     o.history = hist
     o.save()
     return JsonResponse({'ok': True, 'order': o.to_dict()})
