@@ -27,6 +27,12 @@ DEBUG = True
 
 ALLOWED_HOSTS = []
 
+# Trusted origins for CSRF when front-end runs on a different dev port (e.g., http://localhost:8080)
+CSRF_TRUSTED_ORIGINS = [
+    'http://localhost:8080',
+    'http://127.0.0.1:8080'
+]
+
 
 # Application definition
 

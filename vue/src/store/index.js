@@ -4,7 +4,6 @@ import axios from 'axios'
 axios.defaults.withCredentials = true
 
 const statusMap = {
-  0: '草稿',
   1: '待生产处理',
   2: '待仓库处理',
   3: '待财务审核',
@@ -94,6 +93,12 @@ const orders = {
       // payload: { customer, amount, items }
       const res = await axios.post('/api/orders/', payload)
       if (res.data && res.data.order) commit('addOrder', res.data.order)
+      return res.data.order
+    },
+    async update({ commit }, payload){
+      // payload: { id, customer, amount, items }
+      const res = await axios.post('/api/orders/update/', payload)
+      if (res.data && res.data.order) commit('updateOrder', res.data.order)
       return res.data.order
     },
     async transition({ commit }, { id, actionName }){

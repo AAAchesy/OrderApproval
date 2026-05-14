@@ -8,5 +8,7 @@ import axios from 'axios'
 
 axios.defaults.withCredentials = true
 axios.defaults.baseURL = ''
+axios.defaults.xsrfCookieName = 'csrftoken'
+axios.defaults.xsrfHeaderName = 'X-CSRFToken'
 
 createApp(App).use(store).use(router).use(ElementPlus).mount('#app')

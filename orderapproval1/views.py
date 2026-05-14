@@ -8,7 +8,6 @@ from django.conf import settings
 from .models import Order
 
 STATUS_MAP = {
-    0: '草稿',
     1: '待生产处理',
     2: '待仓库处理',
     3: '待财务审核',
@@ -33,7 +32,8 @@ MODULES = [
 def _ensure_sample():
     # populate DB with two sample orders if none exist
     if Order.objects.count() == 0:
-        Order.objects.create(id='O-1001', customer='客户A', items=[{'name':'产品X','qty':10}], status=0, amount=1200, history=[{'by':'系统','action':'创建','status':0,'time':0}])
+        # create sample orders without draft state (status 1 and 1)
+        Order.objects.create(id='O-1001', customer='客户A', items=[{'name':'产品X','qty':10}], status=1, amount=1200, history=[{'by':'系统','action':'创建','status':1,'time':0}])
         Order.objects.create(id='O-1002', customer='客户B', items=[{'name':'产品Y','qty':5}], status=1, amount=600, history=[{'by':'系统','action':'创建','status':1,'time':0}])
 
 
@@ -57,15 +57,18 @@ def login_view(request):
 
     username = payload.get('username')
     password = payload.get('password')
+    requested_role = payload.get('role')
     if not username or not password:
         return HttpResponseBadRequest('username and password required')
     user = authenticate(request, username=username, password=password)
     if user is None:
         return JsonResponse({'ok': False, 'error': 'invalid credentials'}, status=401)
+    # if frontend requested a specific role to login as, enforce it
+    actual_role = user.first_name or ''
+    if requested_role and requested_role != actual_role:
+        return JsonResponse({'ok': False, 'error': '该用户当前角色权限'}, status=403)
     dj_login(request, user)
-    # try to get role from user.first_name
-    role = user.first_name or ''
-    request.session['user'] = {'name': user.username, 'role': role}
+    request.session['user'] = {'name': user.username, 'role': actual_role}
     return JsonResponse({'ok': True, 'user': request.session['user']})
 
 
@@ -101,6 +104,12 @@ def orders_list(request):
         if not request.user.is_authenticated and not request.session.get('user'):
             return HttpResponseForbidden('login required')
         _ensure_sample()
+        # remove legacy draft orders (status 0) to clean old state
+        try:
+            Order.objects.filter(status=0).delete()
+        except Exception:
+            # ignore if table doesn't exist yet (migrations not applied)
+            pass
         # determine role
             # prefer session role if present
         user_sess = request.session.get('user')
@@ -110,21 +119,9 @@ def orders_list(request):
             role = request.user.first_name
         else:
             return HttpResponseForbidden('login required')
-        role_to_status = {
-            'sales': [0],
-            'production': [1],
-            'warehouse': [2],
-            'finance': [3],
-            'manager': [4],
-            'rnd': [5],
-            'aftersales': [6]
-        }
-        wants = role_to_status.get(role)
-        if wants is None:
-            filtered_qs = Order.objects.none()
-        else:
-            filtered_qs = Order.objects.filter(status__in=wants)
-        filtered = [o.to_dict() for o in filtered_qs]
+            # return ALL orders; frontend will filter and auto-select role-specific statuses
+        qs = Order.objects.all().order_by('created_at')
+        filtered = [o.to_dict() for o in qs]
         return JsonResponse({'orders': filtered, 'status_map': STATUS_MAP})
 
     elif request.method == 'POST':
@@ -153,13 +150,75 @@ def orders_list(request):
         customer = payload.get('customer') or payload.get('name') or '客户'
         amount = payload.get('amount') or 0
         items = payload.get('items') or []
-        # generate id using DB count
+        # generate id using DB count but ensure uniqueness (loop if needed)
         base = 1000 + Order.objects.count() + 1
-        oid = f'O-{base}'
-        order = Order.objects.create(id=oid, customer=customer, items=items, status=1, amount=int(amount), history=[{'by': username, 'action': 'create_submit', 'status': 1, 'time': 0}])
+        # loop until an unused id is found
+        while True:
+            oid = f'O-{base}'
+            if not Order.objects.filter(pk=oid).exists():
+                break
+            base += 1
+        try:
+            order = Order.objects.create(id=oid, customer=customer, items=items, status=1, amount=int(amount), history=[{'by': username, 'action': 'create_submit', 'status': 1, 'time': 0}])
+        except Exception as e:
+            # return helpful error instead of 500 stack
+            return JsonResponse({'ok': False, 'error': str(e)}, status=500)
         return JsonResponse({'ok': True, 'order': order.to_dict()})
 
     return HttpResponseBadRequest('method not allowed')
+
+
+@csrf_exempt
+@require_http_methods(["POST"])
+def update_order_view(request):
+    # allow sales to modify an order and set it back to status=1
+    payload = {}
+    if request.content_type and 'application/json' in request.content_type:
+        try:
+            payload = json.loads(request.body.decode() or '{}')
+        except Exception:
+            return HttpResponseBadRequest('invalid json')
+    else:
+        payload = {k: v for k, v in request.POST.items()}
+    order_id = payload.get('id')
+    if not order_id:
+        return HttpResponseBadRequest('id required')
+    # determine user and role
+    user_sess = request.session.get('user')
+    if user_sess:
+        role = user_sess.get('role')
+        name = user_sess.get('name')
+    elif request.user.is_authenticated:
+        role = request.user.first_name
+        name = request.user.username
+    else:
+        return HttpResponseForbidden('login required')
+    if role != 'sales':
+        return HttpResponseForbidden('only sales can modify')
+    try:
+        o = Order.objects.get(pk=order_id)
+    except Order.DoesNotExist:
+        return JsonResponse({'error': 'not found'}, status=404)
+    # update fields
+    customer = payload.get('customer')
+    amount = payload.get('amount')
+    items = payload.get('items')
+    if customer is not None:
+        o.customer = customer
+    if amount is not None:
+        try:
+            o.amount = int(amount)
+        except Exception:
+            pass
+    if items is not None:
+        o.items = items
+    # set status back to waiting production
+    o.status = 1
+    hist = o.history or []
+    hist.append({'by': name, 'action': 'modify_submit', 'status': 1, 'time': 0})
+    o.history = hist
+    o.save()
+    return JsonResponse({'ok': True, 'order': o.to_dict()})
 
 
 @require_http_methods(["GET"])

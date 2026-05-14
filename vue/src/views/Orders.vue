@@ -12,31 +12,46 @@
         <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:10px">
           <div style="display:flex;gap:12px;align-items:center">
             <el-input v-model="q" placeholder="搜索订单或客户" clearable style="width:260px" />
-            <el-select v-model="statusFilter" placeholder="状态" clearable style="width:140px">
+            <el-select v-model="statusFilter" multiple placeholder="状态" clearable style="width:220px">
               <el-option v-for="(label,key) in statusMap" :key="key" :label="label" :value="Number(key)" />
             </el-select>
             <el-button v-if="(user && user.role==='sales')" type="primary" @click="createDemo">工单录入</el-button>
           </div>
         </div>
 
-        <!-- create dialog -->
-        <el-dialog title="工单录入" :visible.sync="createDialog">
-          <el-form :model="newOrder" label-width="80px">
-            <el-form-item label="客户">
-              <el-input v-model="newOrder.customer" />
-            </el-form-item>
-            <el-form-item label="金额">
-              <el-input v-model.number="newOrder.amount" type="number" />
-            </el-form-item>
-            <el-form-item label="项目">
-              <el-input v-model="newOrder.itemsStr" placeholder="格式: 名称1:数量,名称2:数量 (可选)" />
-            </el-form-item>
-          </el-form>
-          <template #footer>
-            <el-button @click="createDialog=false">取消</el-button>
-            <el-button type="primary" @click="submitCreate">提交</el-button>
-          </template>
-        </el-dialog>
+        <!-- create / edit dialog -->
+        <div v-if="createDialog" class="custom-modal-overlay" @click.self="createDialog=false">
+          <div class="custom-modal">
+            <div class="custom-modal-header">
+              <h3 style="margin:0">{{ editMode ? '修改工单' : '工单录入' }}</h3>
+            </div>
+            <div class="custom-modal-body" style="padding-top:12px">
+              <el-form :model="newOrder" label-width="80px" ref="orderForm">
+                <el-form-item label="订单号" v-if="editMode">
+                  <el-input v-model="newOrder.id" disabled />
+                </el-form-item>
+                <el-form-item label="客户">
+                  <el-input v-model="newOrder.customer" />
+                </el-form-item>
+                <el-form-item label="金额">
+                  <el-input-number v-model.number="newOrder.amount" :min="0" :controls="true" style="width:100%" />
+                </el-form-item>
+                <el-form-item label="项目">
+                  <div v-for="(it, idx) in newOrder.items" :key="idx" style="display:flex;gap:8px;align-items:center;margin-bottom:6px">
+                    <el-input v-model="it.name" placeholder="名称" style="width:60%" />
+                    <el-input-number v-model.number="it.qty" :min="1" style="width:30%" />
+                    <el-button type="text" @click.prevent="removeItem(idx)">删除</el-button>
+                  </div>
+                  <el-button type="primary" plain @click.prevent="addItem">添加项目</el-button>
+                </el-form-item>
+              </el-form>
+            </div>
+            <div class="custom-modal-footer" style="text-align:right;padding-top:12px">
+              <el-button @click="createDialog=false">取消</el-button>
+              <el-button type="primary" @click="submitCreateOrUpdate">提交</el-button>
+            </div>
+          </div>
+        </div>
 
         <el-card>
           <div style="margin-bottom:10px">
@@ -52,7 +67,8 @@
             </el-table-column>
             <el-table-column label="操作">
               <template #default="{ row }">
-                <el-button size="small" @click="goDetail(row)">查看</el-button>
+                <el-button v-if="user && roleStatuses.includes(row.status)" size="small" @click="goDetail(row)">查看</el-button>
+                <el-button v-if="user && user.role==='sales' && row.status===8" size="small" @click="openEdit(row)" style="margin-left:8px">修改</el-button>
               </template>
             </el-table-column>
           </el-table>
@@ -66,12 +82,26 @@
 import axios from 'axios'
 import { mapGetters, mapActions } from 'vuex'
 export default {
-  data(){ return { q:'', statusFilter: null, selectedModule:null, createDialog:false, newOrder:{ customer:'', amount:0, items:[], itemsStr:'' } } },
+  data(){ return { q:'', statusFilter: [], selectedModule:null, createDialog:false, editMode:false, editingId:null, newOrder:{ id:'', customer:'', amount:0, items:[], itemsStr:'' } } },
   computed: {
     ...mapGetters('orders', ['all']),
     statusMap() { return this.$store.state.orders.statusMap },
     modules(){ return this.$store.getters['auth/modules'] },
     user(){ return this.$store.getters['auth/user'] },
+    // role-specific statuses that this user should handle
+    roleStatuses(){
+      const map = {
+        'sales': [8],
+        'production': [1],
+        'warehouse': [2],
+        'finance': [3],
+        'manager': [4],
+        'rnd': [5],
+        'aftersales': [6]
+      }
+      const r = this.user && this.user.role
+      return map[r] || []
+    },
     currentModule(){
       if (!this.modules) return null
       return this.modules.find(m=>m.id===this.selectedModule) || (this.modules.length?this.modules[0]:null)
@@ -82,8 +112,8 @@ export default {
           const v = this.q.toLowerCase()
           if (!(o.id.toLowerCase().includes(v) || (o.customer && o.customer.toLowerCase().includes(v)))) return false
         }
-        if (this.statusFilter !== null && this.statusFilter !== undefined) {
-          return o.status === this.statusFilter
+        if (Array.isArray(this.statusFilter) && this.statusFilter.length>0) {
+          return this.statusFilter.includes(o.status)
         }
         return true
       })
@@ -111,36 +141,79 @@ export default {
       }
       this.$router.push({ name: 'OrderDetail', params: { id: row.id } })
     },
+
     openRow(row){ this.goDetail(row) },
     ...mapActions('orders', ['fetchAll','transition','create']),
     async createDemo(){
       // open dialog for real creation
+      console.log('createDemo clicked', this.user)
+      this.editMode = false
+      this.editingId = null
+      this.newOrder = { id:'', customer:'', amount:0, items:[{name:'', qty:1}] }
       this.createDialog = true
+      this.$nextTick(()=>console.log('createDialog after set:', this.createDialog))
     },
+
+    addItem(){
+      if (!this.newOrder.items) this.newOrder.items = []
+      this.newOrder.items.push({ name:'', qty:1 })
+    },
+    removeItem(idx){
+      if (!this.newOrder.items) return
+      this.newOrder.items.splice(idx,1)
+    },
+
+
     async submitCreate(){
       try{
-        // parse itemsStr if provided: "名:qty,名2:qty2"
-        let items = []
-        if (this.newOrder.items && this.newOrder.items.length) items = this.newOrder.items
-        else if (this.newOrder.itemsStr){
-          try{
-            items = this.newOrder.itemsStr.split(',').map(s=>{
-              const [name,qty] = s.split(':').map(x=>x && x.trim())
-              return { name: name || '产品', qty: Number(qty) || 1 }
-            })
-          } catch(e){ items = [{name:'产品', qty:1}] }
-        } else {
-          items = [{name:'产品', qty:1}]
-        }
-        const created = await this.create({ customer: this.newOrder.customer, amount: this.newOrder.amount, items })
+        // validation
+        if (Number(this.newOrder.amount) < 0) return this.$message.error('金额不能为负数')
+        const items = (this.newOrder.items && this.newOrder.items.length) ? this.newOrder.items.map(i=>({ name: (i.name||'产品'), qty: Number(i.qty) || 1 })) : []
+        if (items.length === 0) return this.$message.error('请至少添加一个项目')
+        const payload = { customer: this.newOrder.customer || '客户', amount: this.newOrder.amount || 0, items }
+        const created = await this.create(payload)
         this.createDialog = false
-        this.newOrder = { customer:'', amount:0, items:[], itemsStr:'' }
+        this.newOrder = { id:'', customer:'', amount:0, items:[] }
         this.$message.success('工单已提交，进入待生产处理')
         await this.fetchAll()
       } catch(e){
-        this.$message.error('提交失败')
+        const msg = (e.response && e.response.data && e.response.data.error) ? e.response.data.error : (e.message || '提交失败')
+        this.$message.error(msg)
       }
     },
+    openEdit(row){
+      // open edit dialog and populate
+      console.log('openEdit clicked', row)
+      this.editMode = true
+      this.editingId = row.id
+      this.newOrder = { id: row.id, customer: row.customer, amount: row.amount, items: row.items || [], itemsStr: (row.items || []).map(i=>`${i.name}:${i.qty}`).join(',') }
+      this.createDialog = true
+      this.$nextTick(()=>console.log('createDialog after set (edit):', this.createDialog, 'editMode:', this.editMode))
+    },
+
+    async submitCreateOrUpdate(){
+      if (this.editMode){
+        // submit update
+        try{
+          if (Number(this.newOrder.amount) < 0) return this.$message.error('金额不能为负数')
+          const items = (this.newOrder.items && this.newOrder.items.length) ? this.newOrder.items.map(i=>({ name: (i.name||'产品'), qty: Number(i.qty) || 1 })) : []
+          if (items.length === 0) return this.$message.error('请至少添加一个项目')
+          const updated = await this.$store.dispatch('orders/update', { id: this.editingId, customer: this.newOrder.customer, amount: this.newOrder.amount, items })
+          this.$message.success('订单已修改并提交，进入待生产处理')
+          this.createDialog = false
+          this.editMode = false
+          this.editingId = null
+          await this.fetchAll()
+        } catch(e){
+          const msg = (e.response && e.response.data && e.response.data.error) ? e.response.data.error : (e.message || '修改失败')
+          this.$message.error(msg)
+        }
+      } else {
+        // create
+        await this.submitCreate()
+      }
+    },
+
 
     async selectModule(mid){
       this.selectedModule = mid
@@ -150,8 +223,7 @@ export default {
       // call a default action via unified API - here we map per module to an action
       let action = 'submit'
       // choose a reasonable action per status
-      if (row.status === 0) action = 'submit'
-      else if (row.status === 1) action = 'produce_done'
+      if (row.status === 1) action = 'produce_done'
       else if (row.status === 2) action = 'warehouse_shipped'
       else if (row.status === 3) action = 'finance_ok'
       else if (row.status === 4) action = 'manager_approve'
@@ -172,8 +244,18 @@ export default {
       axios.get('/api/modules/').then(r=>{
         this.$store.commit('auth/setModules', r.data.modules)
         if (r.data.modules && r.data.modules.length) this.selectedModule = r.data.modules[0].id
+        // if backend returned user info, set statusFilter to role-specific statuses
+        const user = r.data && r.data.user ? r.data.user : this.$store.getters['auth/user']
+        if (user) {
+          this.$store.commit('auth/setUser', user)
+          this.statusFilter = this.roleStatuses.slice()
+        }
       }).catch(()=>{})
-    } else if (this.modules && this.modules.length) this.selectedModule = this.modules[0].id
+    } else if (this.modules && this.modules.length) {
+      this.selectedModule = this.modules[0].id
+      // set default status filter based on stored user
+      this.statusFilter = this.roleStatuses.slice()
+    }
   }
 }
 </script>
@@ -182,4 +264,8 @@ export default {
 .orders-container { max-width: 900px; margin: 0 auto; }
 .el-card { padding: 12px; }
 .el-input, .el-select { width: 100%; }
+.custom-modal-overlay{position:fixed;left:0;top:0;right:0;bottom:0;background:rgba(0,0,0,0.4);display:flex;align-items:center;justify-content:center;z-index:3000}
+.custom-modal{background:white;padding:18px;border-radius:6px;min-width:520px;box-shadow:0 8px 20px rgba(0,0,0,0.15)}
+.custom-modal-header{border-bottom:1px solid #eee;padding-bottom:8px;margin-bottom:8px}
+.custom-modal-footer{border-top:1px solid #eee;margin-top:8px;padding-top:8px}
 </style> 

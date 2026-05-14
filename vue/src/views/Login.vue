@@ -42,7 +42,7 @@ export default {
       if (!this.form.password) return this.$message.error('请输入密码')
       this.loading = true
       try {
-        await this.doLogin({ username: this.form.username, password: this.form.password })
+        await this.doLogin({ username: this.form.username, password: this.form.password, role: this.form.role })
         this.$router.push({ name: 'Orders' })
       } catch (err) {
         const msg = (err && err.message) ? err.message : (err.response && err.response.data && err.response.data.error) || '登录失败'

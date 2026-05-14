@@ -26,6 +26,8 @@ urlpatterns = [
     path('api/logout/', views.logout_view),
     path('api/modules/', views.modules_view),
     path('api/orders/', views.orders_list),
+    # update order (sales modify and resubmit) must be before the <order_id> pattern
+    path('api/orders/update/', views.update_order_view),
     path('api/orders/<str:order_id>/', views.order_detail),
     path('api/order/action/', views.order_action),
     # developer helper to import orders_data.json into DB (POST, staff only)
