@@ -9,8 +9,6 @@ from .models import Order
 
 STATUS_MAP = {
     0: '待提交',
-    1: '待生产处理',
-    2: '待仓库处理',
     3: '待财务审核',
     4: '待总经理审批',
     5: '待研发处理',
@@ -33,9 +31,9 @@ MODULES = [
 def _ensure_sample():
     # populate DB with two sample orders if none exist
     if Order.objects.count() == 0:
-        # create sample orders without draft state (status 1 and 1)
-        Order.objects.create(id='O-1001', customer='客户A', items=[{'name':'产品X','qty':10}], status=1, amount=1200, history=[{'by':'系统','action':'创建','status':1,'time':0}])
-        Order.objects.create(id='O-1002', customer='客户B', items=[{'name':'产品Y','qty':5}], status=1, amount=600, history=[{'by':'系统','action':'创建','status':1,'time':0}])
+        # create sample orders using current flow (submitted to finance)
+        Order.objects.create(id='O-1001', customer='客户A', items=[{'name':'产品X','qty':10}], status=3, amount=1200, history=[{'by':'系统','action':'创建','status':3,'time':0}])
+        Order.objects.create(id='O-1002', customer='客户B', items=[{'name':'产品Y','qty':5}], status=3, amount=600, history=[{'by':'系统','action':'创建','status':3,'time':0}])
 
 
 from django.contrib.auth import authenticate, login as dj_login, logout as dj_logout
@@ -116,13 +114,20 @@ def orders_list(request):
             return HttpResponseForbidden('login required')
             # return ALL orders; frontend will filter and auto-select role-specific statuses
         qs = Order.objects.all().order_by('created_at')
-        # hide '待提交' (status 0) from non-sales users
-        if role != 'sales':
+        # role-specific visibility:
+        # sales: see drafts (status 0) and others
+        # production & warehouse: see all except '已完成' (7)
+        # other roles: cannot see drafts (status 0)
+        if role == 'sales':
+            pass
+        elif role in ('production', 'warehouse'):
+            qs = qs.exclude(status=7)
+        else:
             qs = qs.exclude(status=0)
         filtered = [o.to_dict() for o in qs]
-        # for non-sales users, remove status 0 from status_map sent to frontend
+        # adjust status_map sent to frontend accordingly
         sm = {k: v for k, v in STATUS_MAP.items()}
-        if role != 'sales' and 0 in sm:
+        if role not in ('sales', 'production', 'warehouse') and 0 in sm:
             sm.pop(0, None)
         return JsonResponse({'orders': filtered, 'status_map': sm})
 
@@ -152,13 +157,13 @@ def orders_list(request):
         customer = payload.get('customer') or payload.get('name') or '客户'
         amount = payload.get('amount') or 0
         items = payload.get('items') or []
-        # allow caller to specify status: 0 (save) or 1 (submit)
+        # allow caller to specify status: 0 (save/draft) or 3 (submit -> 跳转到待财务审核)
         try:
-            status = int(payload.get('status', 1))
+            status = int(payload.get('status', 3))
         except Exception:
-            status = 1
-        if status not in (0, 1):
-            status = 1
+            status = 3
+        if status not in (0, 3):
+            status = 3
         # generate id using DB count but ensure uniqueness (loop if needed)
         base = 1000 + Order.objects.count() + 1
         # loop until an unused id is found
@@ -168,8 +173,18 @@ def orders_list(request):
                 break
             base += 1
         try:
-            action_name = 'create_submit' if status == 1 else 'create_save'
-            order = Order.objects.create(id=oid, customer=customer, items=items, status=status, amount=int(amount), history=[{'by': username, 'action': action_name, 'status': status, 'time': 0}])
+            # parse ship_date and attachments if present
+            ship_date_val = payload.get('ship_date')
+            ship_date = None
+            if ship_date_val:
+                try:
+                    from datetime import date
+                    ship_date = date.fromisoformat(ship_date_val)
+                except Exception:
+                    ship_date = None
+            attach = payload.get('attachments') or []
+            action_name = 'create_submit' if status == 3 else 'create_save'
+            order = Order.objects.create(id=oid, customer=customer, address=payload.get('address',''), phone=payload.get('phone',''), ship_date=ship_date, items=items, attachments=attach, status=status, amount=int(amount), history=[{'by': username, 'action': action_name, 'status': status, 'time': 0}])
         except Exception as e:
             # return helpful error instead of 500 stack
             return JsonResponse({'ok': False, 'error': str(e)}, status=500)
@@ -223,13 +238,13 @@ def update_order_view(request):
             pass
     if items is not None:
         o.items = items
-    # allow sales to save as draft (0) or submit (1); default to 1 when unspecified
+    # allow sales to save as draft (0) or submit (3); default to 3 when unspecified
     try:
-        st = int(status) if status is not None else 1
+        st = int(status) if status is not None else 3
     except Exception:
-        st = 1
-    if st not in (0, 1):
-        st = 1
+        st = 3
+    if st not in (0, 3):
+        st = 3
     o.status = st
     hist = o.history or []
     hist.append({'by': name, 'action': ('modify_save' if st==0 else 'modify_submit'), 'status': st, 'time': 0})
@@ -281,9 +296,7 @@ def order_action(request):
         return HttpResponseBadRequest('id and actionName required')
 
     mapping = {
-        'submit': 1,
-        'produce_done': 2,
-        'warehouse_shipped': 3,
+        'submit': 3,
         'finance_ok': 4,
         'manager_approve': 5,
         'rnd_done': 6,
@@ -293,8 +306,8 @@ def order_action(request):
     # allowed actions by role
     allowed = {
         'sales': ['submit'],
-        'production': ['produce_done'],
-        'warehouse': ['warehouse_shipped'],
+        'production': [],
+        'warehouse': [],
         'finance': ['finance_ok', 'reject'],
         'manager': ['manager_approve', 'reject'],
         'rnd': ['rnd_done'],
@@ -341,6 +354,29 @@ def import_orders_view(request):
         Order.objects.create(id=o.get('id'), customer=o.get('customer',''), amount=o.get('amount',0), status=o.get('status',0), items=o.get('items',[]), history=o.get('history',[]))
         created += 1
     return JsonResponse({'ok': True, 'created': created})
+
+
+@csrf_exempt
+@require_http_methods(["POST"])
+def upload_file(request):
+    """Accept a file upload and save it to media/uploads. Returns {'ok':True,'url': url}
+    This endpoint is for development/demo only and is csrf_exempt for simpler integration.
+    """
+    if 'file' not in request.FILES:
+        return HttpResponseBadRequest('file required')
+    f = request.FILES['file']
+    upload_dir = os.path.join(settings.MEDIA_ROOT, 'uploads')
+    os.makedirs(upload_dir, exist_ok=True)
+    # use a safe name
+    import uuid
+    ext = os.path.splitext(f.name)[1]
+    fname = f"{uuid.uuid4().hex}{ext}"
+    path = os.path.join(upload_dir, fname)
+    with open(path, 'wb') as out:
+        for chunk in f.chunks():
+            out.write(chunk)
+    url = (settings.MEDIA_URL.rstrip('/') + '/uploads/' + fname) if hasattr(settings, 'MEDIA_URL') else '/media/uploads/' + fname
+    return JsonResponse({'ok': True, 'url': url})
 
 
 # registration

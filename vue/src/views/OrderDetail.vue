@@ -5,6 +5,7 @@
         <div>
           <h3>{{ order.id }} - {{ order.customer }}</h3>
           <div>金额: {{ order.amount }} | 状态: {{ statusMap[order.status] }}</div>
+          <div>地址: {{ order.address || '—' }} | 电话: {{ order.phone || '—' }} | 发货日期: {{ order.ship_date || '—' }}</div>
         </div>
         <div>
           <el-button @click="$router.back()">返回</el-button>
@@ -23,6 +24,13 @@
       <div style="margin-bottom:10px">
         <el-button v-for="btn in actionButtons" :key="btn.name" type="primary" size="small" @click="doAction(btn.action)">{{ btn.label }}</el-button>
       </div>
+
+      <el-divider />
+      <h4>合同附件</h4>
+      <div v-if="order.attachments && order.attachments.length">
+        <div v-for="(a,ai) in order.attachments" :key="ai"><a :href="a" target="_blank">{{ a }}</a></div>
+      </div>
+      <div v-else>无</div>
 
       <el-divider />
       <h4>流程记录</h4>

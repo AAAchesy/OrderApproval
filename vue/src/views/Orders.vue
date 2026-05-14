@@ -37,12 +37,35 @@
                   <el-input-number v-model.number="newOrder.amount" :min="0" :controls="true" style="width:100%" />
                 </el-form-item>
                 <el-form-item label="项目">
-                  <div v-for="(it, idx) in newOrder.items" :key="idx" style="display:flex;gap:8px;align-items:center;margin-bottom:6px">
-                    <el-input v-model="it.name" placeholder="名称" style="width:60%" />
-                    <el-input-number v-model.number="it.qty" :min="1" style="width:30%" />
-                    <el-button type="text" @click.prevent="removeItem(idx)">删除</el-button>
+                  <div v-for="(it, idx) in newOrder.items" :key="idx" style="display:block;margin-bottom:6px">
+                    <div style="display:flex;gap:8px;align-items:center">
+                      <el-input v-model="it.name" placeholder="名称" style="flex:1" />
+                      <el-input-number v-model.number="it.qty" :min="1" style="width:120px" />
+                      <el-button type="text" @click.prevent="removeItem(idx)">删除</el-button>
+                    </div>
                   </div>
                   <el-button type="primary" plain @click.prevent="addItem">添加项目</el-button>
+                </el-form-item>
+
+                <el-form-item label="地址">
+                  <el-input v-model="newOrder.address" placeholder="客户地址" />
+                </el-form-item>
+                <el-form-item label="电话">
+                  <el-input v-model="newOrder.phone" placeholder="联系电话" />
+                </el-form-item>
+                <el-form-item label="发货日期">
+                  <el-date-picker v-model="newOrder.ship_date" type="date" placeholder="选择发货日期" style="width:100%" />
+                </el-form-item>
+                <el-form-item label="合同附件">
+                  <el-upload :action="'/api/orders/upload/'" :with-credentials="true" :on-success="handleUploadSuccess" :before-upload="beforeUpload">
+                    <el-button size="small">上传合同</el-button>
+                  </el-upload>
+                  <div v-if="newOrder.attachments && newOrder.attachments.length" style="margin-top:8px">
+                    <div v-for="(a,ai) in newOrder.attachments" :key="ai" style="display:flex;align-items:center;gap:8px">
+                      <a :href="a" target="_blank">{{ a }}</a>
+                      <el-button type="text" @click.prevent="removeAttachment(ai)">删除</el-button>
+                    </div>
+                  </div>
                 </el-form-item>
               </el-form>
             </div>
@@ -89,14 +112,20 @@
 import axios from 'axios'
 import { mapGetters, mapActions } from 'vuex'
 export default {
-  data(){ return { q:'', statusFilter: [], selectedModule:null, createDialog:false, editMode:false, editingId:null, newOrder:{ id:'', customer:'', amount:0, items:[], itemsStr:'' } } },
+  data(){ return { q:'', statusFilter: [], selectedModule:null, createDialog:false, editMode:false, editingId:null, newOrder:{ id:'', customer:'', amount:0, items:[], itemsStr:'', address:'', phone:'', ship_date:null, attachments:[] } } },
   computed: {
     ...mapGetters('orders', ['all']),
     statusMap() { return this.$store.state.orders.statusMap },
     statusOptions(){
       const sm = this.statusMap || {}
-      // ensure sales sees all, others don't see status 0
-      if (this.user && this.user.role === 'sales') return sm
+      const role = this.user && this.user.role
+      if (role === 'sales') return sm
+      // production and warehouse should see all except '已完成' (7)
+      if (role === 'production' || role === 'warehouse'){
+        const out = {}
+        for (const k in sm){ if (Number(k) !== 7) out[k]=sm[k] }
+        return out
+      }
       const out = {}
       for (const k in sm){ if (Number(k) !== 0) out[k]=sm[k] }
       return out
@@ -105,16 +134,19 @@ export default {
     user(){ return this.$store.getters['auth/user'] },
     // role-specific statuses that this user should handle
     roleStatuses(){
+      const r = this.user && this.user.role
+      if (!r) return []
+      if (r === 'sales') return [0,8]
+      if (r === 'production' || r === 'warehouse'){
+        // all statuses except '已完成' (7)
+        return Object.keys(this.statusMap || {}).map(k=>Number(k)).filter(s=>s!==7)
+      }
       const map = {
-        'sales': [0,8],
-        'production': [1],
-        'warehouse': [2],
         'finance': [3],
         'manager': [4],
         'rnd': [5],
         'aftersales': [6]
       }
-      const r = this.user && this.user.role
       return map[r] || []
     },
     currentModule(){
@@ -140,8 +172,6 @@ export default {
       const user = this.$store.getters['auth/user']
       const role = user && user.role
       const autoByRole = {
-        'production': { from:1, action:'produce_done' },
-        'warehouse': { from:2, action:'warehouse_shipped' },
         'rnd': { from:5, action:'rnd_done' },
         'aftersales': { from:6, action:'finish' }
       }
@@ -164,7 +194,7 @@ export default {
       console.log('createDemo clicked', this.user)
       this.editMode = false
       this.editingId = null
-      this.newOrder = { id:'', customer:'', amount:0, items:[{name:'', qty:1}] }
+      this.newOrder = { id:'', customer:'', amount:0, items:[{name:'', qty:1}], address:'', phone:'', ship_date:null, attachments:[] }
       this.createDialog = true
       this.$nextTick(()=>console.log('createDialog after set:', this.createDialog))
     },
@@ -185,11 +215,11 @@ export default {
         if (Number(this.newOrder.amount) < 0) return this.$message.error('金额不能为负数')
         const items = (this.newOrder.items && this.newOrder.items.length) ? this.newOrder.items.map(i=>({ name: (i.name||'产品'), qty: Number(i.qty) || 1 })) : []
         if (items.length === 0) return this.$message.error('请至少添加一个项目')
-        const payload = { customer: this.newOrder.customer || '客户', amount: this.newOrder.amount || 0, items, status: 1 }
+        const payload = { customer: this.newOrder.customer || '客户', amount: this.newOrder.amount || 0, items, status: 3, address: this.newOrder.address, phone: this.newOrder.phone, ship_date: this.newOrder.ship_date, attachments: this.newOrder.attachments }
         const created = await this.create(payload)
         this.createDialog = false
-        this.newOrder = { id:'', customer:'', amount:0, items:[] }
-        this.$message.success('工单已提交，进入待生产处理')
+        this.newOrder = { id:'', customer:'', amount:0, items:[], address:'', phone:'', ship_date:null, attachments:[] }
+        this.$message.success('工单已提交，进入待财务审核')
         await this.fetchAll()
       } catch(e){
         const msg = (e.response && e.response.data && e.response.data.error) ? e.response.data.error : (e.message || '提交失败')
@@ -201,7 +231,7 @@ export default {
       console.log('openEdit clicked', row)
       this.editMode = true
       this.editingId = row.id
-      this.newOrder = { id: row.id, customer: row.customer, amount: row.amount, items: row.items || [], itemsStr: (row.items || []).map(i=>`${i.name}:${i.qty}`).join(',') }
+      this.newOrder = { id: row.id, customer: row.customer, amount: row.amount, items: row.items || [], itemsStr: (row.items || []).map(i=>`${i.name}:${i.qty}`).join(','), address: row.address||'', phone: row.phone||'', ship_date: row.ship_date||null, attachments: row.attachments||[] }
       this.createDialog = true
       this.$nextTick(()=>console.log('createDialog after set (edit):', this.createDialog, 'editMode:', this.editMode))
     },
@@ -213,8 +243,8 @@ export default {
           if (Number(this.newOrder.amount) < 0) return this.$message.error('金额不能为负数')
           const items = (this.newOrder.items && this.newOrder.items.length) ? this.newOrder.items.map(i=>({ name: (i.name||'产品'), qty: Number(i.qty) || 1 })) : []
           if (items.length === 0) return this.$message.error('请至少添加一个项目')
-          const updated = await this.$store.dispatch('orders/update', { id: this.editingId, customer: this.newOrder.customer, amount: this.newOrder.amount, items, status: 1 })
-          this.$message.success('订单已修改并提交，进入待生产处理')
+          const updated = await this.$store.dispatch('orders/update', { id: this.editingId, customer: this.newOrder.customer, amount: this.newOrder.amount, items, status: 3, address: this.newOrder.address, phone: this.newOrder.phone, ship_date: this.newOrder.ship_date, attachments: this.newOrder.attachments })
+          this.$message.success('订单已修改并提交，进入待财务审核')
           this.createDialog = false
           this.editMode = false
           this.editingId = null
@@ -231,8 +261,8 @@ export default {
 
     async submitFromRow(row){
       try{
-        const updated = await this.$store.dispatch('orders/update', { id: row.id, status: 1 })
-        this.$message.success('订单已提交')
+        const updated = await this.$store.dispatch('orders/update', { id: row.id, status: 3 })
+        this.$message.success('订单已提交，进入待财务审核')
         await this.fetchAll()
       } catch(e){
         const msg = (e.response && e.response.data && e.response.data.error) ? e.response.data.error : (e.message || '提交失败')
@@ -245,17 +275,17 @@ export default {
         const items = (this.newOrder.items && this.newOrder.items.length) ? this.newOrder.items.map(i=>({ name: (i.name||'产品'), qty: Number(i.qty) || 1 })) : []
         if (items.length === 0) return this.$message.error('请至少添加一个项目')
         if (this.editMode){
-          const updated = await this.$store.dispatch('orders/update', { id: this.editingId, customer: this.newOrder.customer, amount: this.newOrder.amount, items, status: 0 })
+          const updated = await this.$store.dispatch('orders/update', { id: this.editingId, customer: this.newOrder.customer, amount: this.newOrder.amount, items, status: 0, address: this.newOrder.address, phone: this.newOrder.phone, ship_date: this.newOrder.ship_date, attachments: this.newOrder.attachments })
           this.$message.success('订单已暂存')
         } else {
-          const payload = { customer: this.newOrder.customer || '客户', amount: this.newOrder.amount || 0, items, status: 0 }
+          const payload = { customer: this.newOrder.customer || '客户', amount: this.newOrder.amount || 0, items, status: 0, address: this.newOrder.address, phone: this.newOrder.phone, ship_date: this.newOrder.ship_date, attachments: this.newOrder.attachments }
           const created = await this.create(payload)
           this.$message.success('工单已暂存')
         }
         this.createDialog = false
         this.editMode = false
         this.editingId = null
-        this.newOrder = { id:'', customer:'', amount:0, items:[] }
+        this.newOrder = { id:'', customer:'', amount:0, items:[], address:'', phone:'', ship_date:null, attachments:[] }
         await this.fetchAll()
       } catch(e){
         const msg = (e.response && e.response.data && e.response.data.error) ? e.response.data.error : (e.message || '暂存失败')
@@ -272,9 +302,7 @@ export default {
       // call a default action via unified API - here we map per module to an action
       let action = 'submit'
       // choose a reasonable action per status
-      if (row.status === 1) action = 'produce_done'
-      else if (row.status === 2) action = 'warehouse_shipped'
-      else if (row.status === 3) action = 'finance_ok'
+            if (row.status === 3) action = 'finance_ok'
       else if (row.status === 4) action = 'manager_approve'
       else if (row.status === 5) action = 'rnd_done'
       else if (row.status === 6) action = 'finish'
@@ -285,6 +313,28 @@ export default {
       } catch(e){
         this.$message.error('操作失败')
       }
+    },
+    handleUploadSuccess(resp, file){
+      if (resp && resp.ok && resp.url){
+        if (!this.newOrder.attachments) this.newOrder.attachments = []
+        this.newOrder.attachments.push(resp.url)
+        this.$message.success('上传成功')
+      } else {
+        this.$message.error('上传失败')
+      }
+    },
+    beforeUpload(file){
+      // basic client-side validation: limit 10MB
+      const max = 10 * 1024 * 1024
+      if (file.size > max){
+        this.$message.error('文件太大，最大10MB')
+        return false
+      }
+      return true
+    },
+    removeAttachment(idx){
+      if (!this.newOrder.attachments) return
+      this.newOrder.attachments.splice(idx,1)
     }
   },
   mounted(){

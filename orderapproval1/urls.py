@@ -30,8 +30,16 @@ urlpatterns = [
     path('api/orders/update/', views.update_order_view),
     path('api/orders/<str:order_id>/', views.order_detail),
     path('api/order/action/', views.order_action),
+    path('api/orders/upload/', views.upload_file),
     # developer helper to import orders_data.json into DB (POST, staff only)
     path('api/import_orders/', views.import_orders_view),
     # temporary helper to set current user's role
     path('api/set_role/', views.set_role_view),
 ]
+
+# serve media files in development
+from django.conf import settings
+from django.conf.urls.static import static
+if settings.DEBUG:
+    urlpatterns += static(settings.MEDIA_URL, document_root=settings.MEDIA_ROOT)
+

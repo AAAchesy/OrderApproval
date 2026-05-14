@@ -5,8 +5,6 @@ axios.defaults.withCredentials = true
 
 const statusMap = {
   0: '待提交',
-  1: '待生产处理',
-  2: '待仓库处理',
   3: '待财务审核',
   4: '待总经理审批',
   5: '待研发处理',
