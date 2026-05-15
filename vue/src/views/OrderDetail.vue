@@ -71,7 +71,14 @@ export default {
   },
   methods: {
     ...mapActions('orders', ['fetchById','transition']),
-    formatHistory(h){ const d=new Date(h.time); return `${d.toLocaleString()} - ${h.by} - ${h.action} -> ${this.statusMap[h.status]}` },
+    formatHistory(h){ 
+      let timeStr = h.time
+      if (typeof timeStr === 'number') {
+        const d = new Date(timeStr * 1000)
+        timeStr = d.toLocaleString()
+      }
+      return `${timeStr} - ${h.by} - ${h.action} -> ${this.statusMap[h.status]}` 
+    },
     async doAction(action){
       if (!this.order) return
       await this.transition({ id: this.order.id, actionName: action })

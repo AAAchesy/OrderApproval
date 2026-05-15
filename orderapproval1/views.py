@@ -1,5 +1,6 @@
 import json
 import os
+from datetime import datetime
 from django.http import JsonResponse, HttpResponseBadRequest, HttpResponseForbidden
 from django.views.decorators.csrf import csrf_exempt, ensure_csrf_cookie
 from django.views.decorators.http import require_http_methods
@@ -32,8 +33,9 @@ def _ensure_sample():
     # populate DB with two sample orders if none exist
     if Order.objects.count() == 0:
         # create sample orders using current flow (submitted to finance)
-        Order.objects.create(id='O-1001', customer='客户A', items=[{'name':'产品X','qty':10}], status=3, amount=1200, history=[{'by':'系统','action':'创建','status':3,'time':0}])
-        Order.objects.create(id='O-1002', customer='客户B', items=[{'name':'产品Y','qty':5}], status=3, amount=600, history=[{'by':'系统','action':'创建','status':3,'time':0}])
+        current_time = datetime.now().strftime('%Y-%m-%d %H:%M:%S')
+        Order.objects.create(id='O-1001', customer='客户A', items=[{'name':'产品X','qty':10}], status=3, amount=1200, history=[{'by':'系统','action':'创建','status':3,'time':current_time}])
+        Order.objects.create(id='O-1002', customer='客户B', items=[{'name':'产品Y','qty':5}], status=3, amount=600, history=[{'by':'系统','action':'创建','status':3,'time':current_time}])
 
 
 from django.contrib.auth import authenticate, login as dj_login, logout as dj_logout
@@ -203,10 +205,11 @@ def orders_list(request):
             except Exception:
                 return JsonResponse({'ok': False, 'error': '发货日期格式错误'}, status=400)
             action_name = 'create_submit' if status == 3 else 'create_save'
-            history = [{'by': username, 'action': action_name, 'status': status, 'time': 0}]
+            current_time = datetime.now().strftime('%Y-%m-%d %H:%M:%S')
+            history = [{'by': username, 'action': action_name, 'status': status, 'time': current_time}]
             if status == 3:
-                history.append({'by': '生产', 'action': 'production_approved', 'status': 3, 'time': 0})
-                history.append({'by': '仓库', 'action': 'warehouse_approved', 'status': 3, 'time': 0})
+                history.append({'by': '生产', 'action': 'production_approved', 'status': 3, 'time': current_time})
+                history.append({'by': '仓库', 'action': 'warehouse_approved', 'status': 3, 'time': current_time})
             order = Order.objects.create(id=oid, customer=customer, address=address, phone=phone, ship_date=ship_date, items=items, attachments=attach, status=status, amount=int(amount), history=history)
         except Exception as e:
             # return helpful error instead of 500 stack
@@ -314,10 +317,11 @@ def update_order_view(request):
         st = 3
     o.status = st
     hist = o.history or []
-    hist.append({'by': name, 'action': ('modify_save' if st==0 else 'modify_submit'), 'status': st, 'time': 0})
+    current_time = datetime.now().strftime('%Y-%m-%d %H:%M:%S')
+    hist.append({'by': name, 'action': ('modify_save' if st==0 else 'modify_submit'), 'status': st, 'time': current_time})
     if st == 3:
-        hist.append({'by': '生产', 'action': 'production_approved', 'status': 3, 'time': 0})
-        hist.append({'by': '仓库', 'action': 'warehouse_approved', 'status': 3, 'time': 0})
+        hist.append({'by': '生产', 'action': 'production_approved', 'status': 3, 'time': current_time})
+        hist.append({'by': '仓库', 'action': 'warehouse_approved', 'status': 3, 'time': current_time})
     o.history = hist
     o.save()
     return JsonResponse({'ok': True, 'order': o.to_dict()})
@@ -396,7 +400,8 @@ def order_action(request):
     # update
     o.status = next_status
     hist = o.history or []
-    hist.append({'by': name, 'action': action, 'status': next_status, 'time': 0})
+    current_time = datetime.now().strftime('%Y-%m-%d %H:%M:%S')
+    hist.append({'by': name, 'action': action, 'status': next_status, 'time': current_time})
     o.history = hist
     o.save()
     return JsonResponse({'ok': True, 'order': o.to_dict()})

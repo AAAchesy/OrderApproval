@@ -9,8 +9,8 @@
       </el-col>
 
       <el-col :span="20">
-        <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:10px">
-          <div style="display:flex;gap:12px;align-items:center">
+        <div style="display:flex;align-items:flex-start;justify-content:space-between;margin-bottom:10px">
+          <div style="display:flex;gap:12px;align-items:flex-start">
             <el-input v-model="q" placeholder="搜索订单或客户" clearable style="width:260px" />
             <el-select v-model="statusFilter" multiple placeholder="状态" clearable style="width:220px">
               <el-option v-for="(label,key) in statusOptions" :key="key" :label="label" :value="Number(key)" />
@@ -162,10 +162,12 @@ export default {
       const role = this.user && this.user.role
       if (role === 'sales') return sm
       if (role === 'production' || role === 'warehouse'){
+        // 隐藏"待提交"(0)和"已完成"(7)
         const out = {}
-        for (const k in sm){ if (Number(k) !== 7) out[k]=sm[k] }
+        for (const k in sm){ if (Number(k) !== 0 && Number(k) !== 7) out[k]=sm[k] }
         return out
       }
+      // 其他角色隐藏"待提交"(0)
       const out = {}
       for (const k in sm){ if (Number(k) !== 0) out[k]=sm[k] }
       return out
@@ -178,8 +180,8 @@ export default {
       if (!r) return []
       if (r === 'sales') return [0,8]
       if (r === 'production' || r === 'warehouse'){
-        // all statuses except '已完成' (7)
-        return Object.keys(this.statusMap || {}).map(k=>Number(k)).filter(s=>s!==7)
+        // all statuses except '已完成'(7) and '待提交'(0)
+        return Object.keys(this.statusMap || {}).map(k=>Number(k)).filter(s=>s!==7 && s!==0)
       }
       const map = {
         'finance': [3],
@@ -194,7 +196,13 @@ export default {
       return this.modules.find(m=>m.id===this.selectedModule) || (this.modules.length?this.modules[0]:null)
     },
     filtered(){
+      const role = this.user && this.user.role
       return this.all.filter(o=>{
+        // 仓库和生产角色不显示"待提交"(status=0)的工单
+        if ((role === 'production' || role === 'warehouse') && o.status === 0) {
+          return false
+        }
+        
         if (this.q) {
           const v = this.q.toLowerCase()
           if (!(o.id.toLowerCase().includes(v) || (o.customer && o.customer.toLowerCase().includes(v)))) return false
