@@ -1,0 +1,138 @@
+[
+  {
+    "id": "O-1001",
+    "customer": "客户A",
+    "items": [
+      {
+        "name": "产品X",
+        "qty": 10
+      }
+    ],
+    "status": 3,
+    "amount": 1200,
+    "history": [
+      {
+        "by": "系统",
+        "action": "创建",
+        "status": 0,
+        "time": 0
+      },
+      {
+        "by": "testuser",
+        "action": "submit",
+        "status": 1,
+        "time": 0
+      },
+      {
+        "by": "testuser",
+        "action": "produce_done",
+        "status": 2,
+        "time": 0
+      },
+      {
+        "by": "testuser",
+        "action": "warehouse_shipped",
+        "status": 3,
+        "time": 0
+      },
+      {
+        "by": "testuser",
+        "action": "finance_ok",
+        "status": 4,
+        "time": 0
+      },
+      {
+        "by": "testuser",
+        "action": "manager_approve",
+        "status": 5,
+        "time": 0
+      },
+      {
+        "by": "testuser",
+        "action": "rnd_done",
+        "status": 6,
+        "time": 0
+      },
+      {
+        "by": "222",
+        "action": "finish",
+        "status": 7,
+        "time": 0
+      },
+      {
+        "by": "222",
+        "action": "submit",
+        "status": 1,
+        "time": 0
+      },
+      {
+        "by": "222",
+        "action": "produce_done",
+        "status": 2,
+        "time": 0
+      },
+      {
+        "by": "222",
+        "action": "warehouse_shipped",
+        "status": 3,
+        "time": 0
+      }
+    ]
+  },
+  {
+    "id": "O-1002",
+    "customer": "客户B",
+    "items": [
+      {
+        "name": "产品Y",
+        "qty": 5
+      }
+    ],
+    "status": 7,
+    "amount": 600,
+    "history": [
+      {
+        "by": "系统",
+        "action": "创建",
+        "status": 1,
+        "time": 0
+      },
+      {
+        "by": "testuser",
+        "action": "produce_done",
+        "status": 2,
+        "time": 0
+      },
+      {
+        "by": "testuser",
+        "action": "warehouse_shipped",
+        "status": 3,
+        "time": 0
+      },
+      {
+        "by": "testuser",
+        "action": "finance_ok",
+        "status": 4,
+        "time": 0
+      },
+      {
+        "by": "testuser",
+        "action": "manager_approve",
+        "status": 5,
+        "time": 0
+      },
+      {
+        "by": "testuser",
+        "action": "rnd_done",
+        "status": 6,
+        "time": 0
+      },
+      {
+        "by": "testuser",
+        "action": "finish",
+        "status": 7,
+        "time": 0
+      }
+    ]
+  }
+]
