@@ -30,32 +30,40 @@
                 <el-form-item label="订单号" v-if="editMode">
                   <el-input v-model="newOrder.id" disabled />
                 </el-form-item>
-                <el-form-item label="客户">
-                  <el-input v-model="newOrder.customer" />
+                <el-form-item label="客户" prop="customer" :rules="[{ required: true, message: '客户不能为空', trigger: 'blur' }]">
+                  <el-input v-model="newOrder.customer" placeholder="客户名称" />
                 </el-form-item>
-                <el-form-item label="金额">
-                  <div :style="amountInputStyle">
+                <el-form-item label="金额" prop="amount" :rules="[{ required: true, message: '金额不能为空', trigger: 'blur' }]">
+                  <div class="amount-input-wrapper">
                     <el-input-number v-model.number="newOrder.amount" :min="0" :controls="true" style="width:100%" />
                   </div>
                 </el-form-item>
 
-                <el-form-item label="地址">
+                <el-form-item label="地址" prop="address" :rules="[{ required: true, message: '地址不能为空', trigger: 'blur' }]">
                   <el-input v-model="newOrder.address" placeholder="客户地址" />
                 </el-form-item>
-                <el-form-item label="电话">
+                <el-form-item label="电话" prop="phone" :rules="[{ required: true, message: '电话不能为空', trigger: 'blur' }]">
                   <el-input v-model="newOrder.phone" placeholder="联系电话" />
                 </el-form-item>
-                <el-form-item label="发货日期">
-                  <el-date-picker v-model="newOrder.ship_date" type="date" placeholder="选择发货日期" style="width:100%" />
+                <el-form-item label="发货日期" prop="ship_date" :rules="[{ required: true, message: '发货日期不能为空', trigger: 'change' }]">
+                  <el-date-picker v-model="newOrder.ship_date" type="date" placeholder="选择发货日期" style="width:100%" :teleported="true" :append-to-body="true" popper-class="date-picker-popper" />
                 </el-form-item>
                 <el-form-item label="合同附件">
-                  <el-upload :action="'/api/orders/upload/'" :with-credentials="true" :on-success="handleUploadSuccess" :before-upload="beforeUpload">
-                    <el-button size="small">上传合同</el-button>
-                  </el-upload>
-                  <div v-if="newOrder.attachments && newOrder.attachments.length" style="margin-top:8px">
-                    <div v-for="(a,ai) in newOrder.attachments" :key="ai" style="display:flex;align-items:center;gap:8px">
-                      <a :href="a" target="_blank">{{ a }}</a>
-                      <el-button type="text" @click.prevent="removeAttachment(ai)">删除</el-button>
+                  <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">
+                    <el-upload
+                      :action="'/api/orders/upload/'"
+                      :with-credentials="true"
+                      :on-success="handleUploadSuccess"
+                      :before-upload="beforeUpload"
+                      :show-file-list="false"
+                      :limit="10"
+                      :multiple="true"
+                    >
+                      <el-button size="small" type="primary">上传合同</el-button>
+                    </el-upload>
+                    <div v-for="(a,ai) in newOrder.attachments" :key="ai" class="attachment-item">
+                      <a :href="a" target="_blank">{{ getFileName(a) }}</a>
+                      <el-button type="danger" size="mini" @click.prevent="removeAttachment(ai)" style="margin-left:4px">删除</el-button>
                     </div>
                   </div>
                 </el-form-item>
@@ -126,7 +134,6 @@ export default {
       const sm = this.statusMap || {}
       const role = this.user && this.user.role
       if (role === 'sales') return sm
-      // production and warehouse should see all except '已完成' (7)
       if (role === 'production' || role === 'warehouse'){
         const out = {}
         for (const k in sm){ if (Number(k) !== 7) out[k]=sm[k] }
@@ -135,12 +142,6 @@ export default {
       const out = {}
       for (const k in sm){ if (Number(k) !== 0) out[k]=sm[k] }
       return out
-    },
-    amountInputStyle(){
-      const val = this.newOrder && (this.newOrder.amount !== undefined && this.newOrder.amount !== null) ? String(this.newOrder.amount) : ''
-      const len = Math.max(1, val.length)
-      const w = Math.min(220, Math.max(80, 18 + len * 12))
-      return { width: w + 'px' }
     },
     modules(){ return this.$store.getters['auth/modules'] },
     user(){ return this.$store.getters['auth/user'] },
@@ -222,12 +223,11 @@ export default {
 
 
     async submitCreate(){
+      if (!this.validateForm()) return
       try{
-        // validation
-        if (Number(this.newOrder.amount) < 0) return this.$message.error('金额不能为负数')
         const items = (this.newOrder.items && this.newOrder.items.length) ? this.newOrder.items.map(i=>({ name: (i.name||'产品'), qty: Number(i.qty) || 1 })) : []
         if (items.length === 0) return this.$message.error('请至少添加一个项目')
-        const payload = { customer: this.newOrder.customer || '客户', amount: this.newOrder.amount || 0, items, status: 3, address: this.newOrder.address, phone: this.newOrder.phone, ship_date: this.newOrder.ship_date, attachments: this.newOrder.attachments }
+        const payload = { customer: this.newOrder.customer, amount: this.newOrder.amount, items, status: 3, address: this.newOrder.address, phone: this.newOrder.phone, ship_date: this.newOrder.ship_date, attachments: this.newOrder.attachments }
         const created = await this.create(payload)
         this.createDialog = false
         this.newOrder = { id:'', customer:'', amount:0, items:[], address:'', phone:'', ship_date:null, attachments:[] }
@@ -249,10 +249,9 @@ export default {
     },
 
     async submitCreateOrUpdate(){
+      if (!this.validateForm()) return
       if (this.editMode){
-        // submit update
         try{
-          if (Number(this.newOrder.amount) < 0) return this.$message.error('金额不能为负数')
           const items = (this.newOrder.items && this.newOrder.items.length) ? this.newOrder.items.map(i=>({ name: (i.name||'产品'), qty: Number(i.qty) || 1 })) : []
           if (items.length === 0) return this.$message.error('请至少添加一个项目')
           const updated = await this.$store.dispatch('orders/update', { id: this.editingId, customer: this.newOrder.customer, amount: this.newOrder.amount, items, status: 3, address: this.newOrder.address, phone: this.newOrder.phone, ship_date: this.newOrder.ship_date, attachments: this.newOrder.attachments })
@@ -266,7 +265,6 @@ export default {
           this.$message.error(msg)
         }
       } else {
-        // create
         await this.submitCreate()
       }
     },
@@ -283,6 +281,7 @@ export default {
     },
 
     async submitDraft(){
+      if (!this.validateForm()) return
       try{
         const items = (this.newOrder.items && this.newOrder.items.length) ? this.newOrder.items.map(i=>({ name: (i.name||'产品'), qty: Number(i.qty) || 1 })) : []
         if (items.length === 0) return this.$message.error('请至少添加一个项目')
@@ -290,7 +289,7 @@ export default {
           const updated = await this.$store.dispatch('orders/update', { id: this.editingId, customer: this.newOrder.customer, amount: this.newOrder.amount, items, status: 0, address: this.newOrder.address, phone: this.newOrder.phone, ship_date: this.newOrder.ship_date, attachments: this.newOrder.attachments })
           this.$message.success('订单已暂存')
         } else {
-          const payload = { customer: this.newOrder.customer || '客户', amount: this.newOrder.amount || 0, items, status: 0, address: this.newOrder.address, phone: this.newOrder.phone, ship_date: this.newOrder.ship_date, attachments: this.newOrder.attachments }
+          const payload = { customer: this.newOrder.customer, amount: this.newOrder.amount, items, status: 0, address: this.newOrder.address, phone: this.newOrder.phone, ship_date: this.newOrder.ship_date, attachments: this.newOrder.attachments }
           const created = await this.create(payload)
           this.$message.success('工单已暂存')
         }
@@ -303,6 +302,38 @@ export default {
         const msg = (e.response && e.response.data && e.response.data.error) ? e.response.data.error : (e.message || '暂存失败')
         this.$message.error(msg)
       }
+    },
+
+    validateForm(){
+      if (!this.newOrder.customer || !this.newOrder.customer.trim()){
+        this.$message.error('客户不能为空')
+        return false
+      }
+      if (this.newOrder.amount === undefined || this.newOrder.amount === null || this.newOrder.amount <= 0){
+        this.$message.error('金额不能为空')
+        return false
+      }
+      if (!this.newOrder.address || !this.newOrder.address.trim()){
+        this.$message.error('地址不能为空')
+        return false
+      }
+      if (!this.newOrder.phone || !this.newOrder.phone.trim()){
+        this.$message.error('电话不能为空')
+        return false
+      }
+      if (!this.newOrder.ship_date){
+        this.$message.error('发货日期不能为空')
+        return false
+      }
+      if (!this.newOrder.items || this.newOrder.items.length < 1){
+        this.$message.error('项目至少要有一项')
+        return false
+      }
+      if (!this.newOrder.attachments || this.newOrder.attachments.length < 1){
+        this.$message.error('合同附件不能为空')
+        return false
+      }
+      return true
     },
 
 
@@ -327,12 +358,18 @@ export default {
       }
     },
     handleUploadSuccess(resp, file){
-      if (resp && resp.ok && resp.url){
+      console.log('Upload response:', resp, file)
+      const data = typeof resp === 'string' ? JSON.parse(resp) : resp
+      if (data && (data.ok || data.success) && data.url){
         if (!this.newOrder.attachments) this.newOrder.attachments = []
-        this.newOrder.attachments.push(resp.url)
+        this.newOrder.attachments.push(data.url)
+        this.$message.success('上传成功')
+      } else if (data && data.url) {
+        if (!this.newOrder.attachments) this.newOrder.attachments = []
+        this.newOrder.attachments.push(data.url)
         this.$message.success('上传成功')
       } else {
-        this.$message.error('上传失败')
+        this.$message.error('上传失败：' + (data.error || '未知错误'))
       }
     },
     beforeUpload(file){
@@ -347,6 +384,15 @@ export default {
     removeAttachment(idx){
       if (!this.newOrder.attachments) return
       this.newOrder.attachments.splice(idx,1)
+    },
+    getFileName(url){
+      if (!url) return 'unknown'
+      try {
+        const parts = url.split('/')
+        return decodeURIComponent(parts[parts.length - 1])
+      } catch(e) {
+        return url.split('/').pop() || 'unknown'
+      }
     }
   },
   mounted(){
@@ -375,13 +421,23 @@ export default {
 .orders-container { max-width: 900px; margin: 0 auto; }
 .el-card { padding: 12px; }
 .el-input, .el-select { width: 100%; }
-.custom-modal-overlay{position:fixed;left:0;top:0;right:0;bottom:0;background:rgba(0,0,0,0.4);display:flex;align-items:center;justify-content:center;z-index:3000}
-.custom-modal{background:white;padding:18px;border-radius:6px;min-width:520px;box-shadow:0 8px 20px rgba(0,0,0,0.15)}
+.custom-modal-overlay{position:fixed;left:0;top:0;right:0;bottom:0;background:rgba(0,0,0,0.4);display:flex;align-items:center;justify-content:center;z-index:1000}
+.custom-modal{background:white;padding:18px;border-radius:6px;min-width:520px;box-shadow:0 8px 20px rgba(0,0,0,0.15);z-index:1100;position:relative}
 .custom-modal-header{border-bottom:1px solid #eee;padding-bottom:8px;margin-bottom:8px}
 .custom-modal-footer{border-top:1px solid #eee;margin-top:8px;padding-top:8px}
+
+.attachment-item{display:inline-flex;align-items:center;gap:6px;padding:6px 12px;background:#f0f9eb;border:1px solid #e1f3d8;border-radius:4px;font-size:13px;color:#67c23a}
+.attachment-item a{color:#409eff;text-decoration:none;font-weight:500}
+.attachment-item a:hover{text-decoration:underline;color:#66b1ff}
+
+.amount-input-wrapper{width:180px}
 
 .project-list{display:block}
 .project-row{display:flex;gap:8px;align-items:center;margin-bottom:8px}
 .project-name{flex:1}
 .project-qty{width:120px}
-.project-add{margin-top:8px}</style> 
+.project-add{margin-top:8px}</style>
+
+<style>
+.date-picker-popper{z-index:6000!important}
+</style> 

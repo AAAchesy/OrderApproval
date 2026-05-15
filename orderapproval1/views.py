@@ -153,10 +153,33 @@ def orders_list(request):
             role = user.get('role')
         if role != 'sales':
             return HttpResponseForbidden('only sales can create orders')
-        # simple validation
-        customer = payload.get('customer') or payload.get('name') or '客户'
-        amount = payload.get('amount') or 0
+        customer = payload.get('customer') or payload.get('name')
+        if not customer or not customer.strip():
+            return JsonResponse({'ok': False, 'error': '客户不能为空'}, status=400)
+        amount = payload.get('amount')
+        if amount is None or amount == '':
+            return JsonResponse({'ok': False, 'error': '金额不能为空'}, status=400)
+        try:
+            amount = int(amount)
+        except (ValueError, TypeError):
+            return JsonResponse({'ok': False, 'error': '金额格式错误'}, status=400)
+        if amount <= 0:
+            return JsonResponse({'ok': False, 'error': '金额不能为空'}, status=400)
+        address = payload.get('address')
+        if not address or not address.strip():
+            return JsonResponse({'ok': False, 'error': '地址不能为空'}, status=400)
+        phone = payload.get('phone')
+        if not phone or not phone.strip():
+            return JsonResponse({'ok': False, 'error': '电话不能为空'}, status=400)
+        ship_date_val = payload.get('ship_date')
+        if not ship_date_val:
+            return JsonResponse({'ok': False, 'error': '发货日期不能为空'}, status=400)
         items = payload.get('items') or []
+        if not items or len(items) < 1:
+            return JsonResponse({'ok': False, 'error': '项目至少要有一项'}, status=400)
+        attach = payload.get('attachments') or []
+        if not attach or len(attach) < 1:
+            return JsonResponse({'ok': False, 'error': '合同附件不能为空'}, status=400)
         # allow caller to specify status: 0 (save/draft) or 3 (submit -> 跳转到待财务审核)
         try:
             status = int(payload.get('status', 3))
@@ -173,18 +196,18 @@ def orders_list(request):
                 break
             base += 1
         try:
-            # parse ship_date and attachments if present
-            ship_date_val = payload.get('ship_date')
-            ship_date = None
-            if ship_date_val:
-                try:
-                    from datetime import date
-                    ship_date = date.fromisoformat(ship_date_val)
-                except Exception:
-                    ship_date = None
-            attach = payload.get('attachments') or []
+            # parse ship_date
+            try:
+                from datetime import date
+                ship_date = date.fromisoformat(ship_date_val)
+            except Exception:
+                return JsonResponse({'ok': False, 'error': '发货日期格式错误'}, status=400)
             action_name = 'create_submit' if status == 3 else 'create_save'
-            order = Order.objects.create(id=oid, customer=customer, address=payload.get('address',''), phone=payload.get('phone',''), ship_date=ship_date, items=items, attachments=attach, status=status, amount=int(amount), history=[{'by': username, 'action': action_name, 'status': status, 'time': 0}])
+            history = [{'by': username, 'action': action_name, 'status': status, 'time': 0}]
+            if status == 3:
+                history.append({'by': '生产', 'action': 'production_approved', 'status': 3, 'time': 0})
+                history.append({'by': '仓库', 'action': 'warehouse_approved', 'status': 3, 'time': 0})
+            order = Order.objects.create(id=oid, customer=customer, address=address, phone=phone, ship_date=ship_date, items=items, attachments=attach, status=status, amount=int(amount), history=history)
         except Exception as e:
             # return helpful error instead of 500 stack
             return JsonResponse({'ok': False, 'error': str(e)}, status=500)
@@ -230,14 +253,58 @@ def update_order_view(request):
     items = payload.get('items')
     status = payload.get('status')
     if customer is not None:
+        if not customer or not customer.strip():
+            return JsonResponse({'ok': False, 'error': '客户不能为空'}, status=400)
         o.customer = customer
+    if not o.customer or not o.customer.strip():
+        return JsonResponse({'ok': False, 'error': '客户不能为空'}, status=400)
     if amount is not None:
         try:
             o.amount = int(amount)
         except Exception:
-            pass
+            return JsonResponse({'ok': False, 'error': '金额格式错误'}, status=400)
+        if o.amount <= 0:
+            return JsonResponse({'ok': False, 'error': '金额不能为空'}, status=400)
+    if not o.amount or o.amount <= 0:
+        return JsonResponse({'ok': False, 'error': '金额不能为空'}, status=400)
+    address = payload.get('address')
+    if address is not None:
+        if not address or not address.strip():
+            return JsonResponse({'ok': False, 'error': '地址不能为空'}, status=400)
+        o.address = address
+    if not o.address or not o.address.strip():
+        return JsonResponse({'ok': False, 'error': '地址不能为空'}, status=400)
+    phone = payload.get('phone')
+    if phone is not None:
+        if not phone or not phone.strip():
+            return JsonResponse({'ok': False, 'error': '电话不能为空'}, status=400)
+        o.phone = phone
+    if not o.phone or not o.phone.strip():
+        return JsonResponse({'ok': False, 'error': '电话不能为空'}, status=400)
+    ship_date_val = payload.get('ship_date')
+    if ship_date_val is not None:
+        if not ship_date_val:
+            return JsonResponse({'ok': False, 'error': '发货日期不能为空'}, status=400)
+        try:
+            from datetime import date
+            o.ship_date = date.fromisoformat(ship_date_val)
+        except Exception:
+            return JsonResponse({'ok': False, 'error': '发货日期格式错误'}, status=400)
+    if not o.ship_date:
+        return JsonResponse({'ok': False, 'error': '发货日期不能为空'}, status=400)
     if items is not None:
+        if not items or len(items) < 1:
+            return JsonResponse({'ok': False, 'error': '项目至少要有一项'}, status=400)
         o.items = items
+    if not o.items or len(o.items) < 1:
+        return JsonResponse({'ok': False, 'error': '项目至少要有一项'}, status=400)
+    attachments = payload.get('attachments')
+    if attachments is not None:
+        if not attachments or len(attachments) < 1:
+            return JsonResponse({'ok': False, 'error': '合同附件不能为空'}, status=400)
+        o.attachments = attachments
+    if not o.attachments or len(o.attachments) < 1:
+        return JsonResponse({'ok': False, 'error': '合同附件不能为空'}, status=400)
     # allow sales to save as draft (0) or submit (3); default to 3 when unspecified
     try:
         st = int(status) if status is not None else 3
@@ -248,6 +315,9 @@ def update_order_view(request):
     o.status = st
     hist = o.history or []
     hist.append({'by': name, 'action': ('modify_save' if st==0 else 'modify_submit'), 'status': st, 'time': 0})
+    if st == 3:
+        hist.append({'by': '生产', 'action': 'production_approved', 'status': 3, 'time': 0})
+        hist.append({'by': '仓库', 'action': 'warehouse_approved', 'status': 3, 'time': 0})
     o.history = hist
     o.save()
     return JsonResponse({'ok': True, 'order': o.to_dict()})
