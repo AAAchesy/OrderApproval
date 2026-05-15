@@ -97,7 +97,7 @@
 
         <el-card>
           <div style="margin-bottom:10px">
-            <span style="margin-left:12px;color:#666" v-if="currentModule">{{ currentModule.content }}</span>
+            <span style="margin-left:12px;color:#666" v-if="currentModule">相关订单</span>
           </div>
 
           <el-table :data="filtered" style="width:100%" @row-dblclick="openRow">
