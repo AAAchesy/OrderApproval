@@ -1,7 +1,7 @@
 import json
 import os
 from django.http import JsonResponse, HttpResponseBadRequest, HttpResponseForbidden
-from django.views.decorators.csrf import csrf_exempt
+from django.views.decorators.csrf import csrf_exempt, ensure_csrf_cookie
 from django.views.decorators.http import require_http_methods
 from django.conf import settings
 
@@ -427,11 +427,17 @@ def import_orders_view(request):
 
 
 @csrf_exempt
-@require_http_methods(["POST"])
 def upload_file(request):
     """Accept a file upload and save it to media/uploads. Returns {'ok':True,'url': url}
     This endpoint is for development/demo only and is csrf_exempt for simpler integration.
     """
+    print(f"DEBUG: Request method: {request.method}")
+    print(f"DEBUG: Request FILES: {list(request.FILES.keys())}")
+    print(f"DEBUG: Request POST: {list(request.POST.keys())}")
+    
+    if request.method != 'POST':
+        return HttpResponseBadRequest('Only POST method is allowed')
+    
     if 'file' not in request.FILES:
         return HttpResponseBadRequest('file required')
     f = request.FILES['file']
@@ -446,6 +452,7 @@ def upload_file(request):
         for chunk in f.chunks():
             out.write(chunk)
     url = (settings.MEDIA_URL.rstrip('/') + '/uploads/' + fname) if hasattr(settings, 'MEDIA_URL') else '/media/uploads/' + fname
+    print(f"DEBUG: Upload successful, URL: {url}")
     return JsonResponse({'ok': True, 'url': url})
 
 
@@ -515,3 +522,9 @@ def set_role_view(request):
         request.session['user'] = user_sess
         return JsonResponse({'ok': True, 'user': user_sess})
     return HttpResponseForbidden('login required')
+
+
+@ensure_csrf_cookie
+def csrf_token_view(request):
+    """Return CSRF token - call this before uploading files to ensure cookie is set"""
+    return JsonResponse({'ok': True})

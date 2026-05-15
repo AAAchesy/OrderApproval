@@ -52,12 +52,16 @@
                   <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">
                     <el-upload
                       :action="'/api/orders/upload/'"
+                      method="post"
                       :with-credentials="true"
+                      :headers="uploadHeaders"
                       :on-success="handleUploadSuccess"
+                      :on-error="handleUploadError"
                       :before-upload="beforeUpload"
                       :show-file-list="false"
                       :limit="10"
                       :multiple="true"
+                      name="file"
                     >
                       <el-button size="small" type="primary">上传合同</el-button>
                     </el-upload>
@@ -129,6 +133,29 @@ export default {
   data(){ return { q:'', statusFilter: [], selectedModule:null, createDialog:false, editMode:false, editingId:null, newOrder:{ id:'', customer:'', amount:0, items:[], itemsStr:'', address:'', phone:'', ship_date:null, attachments:[] } } },
   computed: {
     ...mapGetters('orders', ['all']),
+    uploadHeaders(){
+      function getCookie(name) {
+        let cookieValue = null;
+        if (document.cookie && document.cookie !== '') {
+          const cookies = document.cookie.split(';');
+          for (let i = 0; i < cookies.length; i++) {
+            const cookie = cookies[i].trim();
+            if (cookie.substring(0, name.length + 1) === (name + '=')) {
+              cookieValue = decodeURIComponent(cookie.substring(name.length + 1));
+              break;
+            }
+          }
+        }
+        return cookieValue;
+      }
+      
+      const csrfToken = getCookie('csrftoken');
+      console.log('CSRF Token from cookie:', csrfToken);
+      
+      return {
+        'X-CSRFToken': csrfToken || ''
+      };
+    },
     statusMap() { return this.$store.state.orders.statusMap },
     statusOptions(){
       const sm = this.statusMap || {}
@@ -180,6 +207,17 @@ export default {
     }
   },
   methods: {
+    formatDate(date){
+      if (!date) return null
+      if (typeof date === 'string') return date
+      if (date instanceof Date) {
+        const year = date.getFullYear()
+        const month = String(date.getMonth() + 1).padStart(2, '0')
+        const day = String(date.getDate()).padStart(2, '0')
+        return `${year}-${month}-${day}`
+      }
+      return String(date)
+    },
     async goDetail(row){
       // perform auto-transition for roles that simply advance on "查看"
       const user = this.$store.getters['auth/user']
@@ -227,7 +265,8 @@ export default {
       try{
         const items = (this.newOrder.items && this.newOrder.items.length) ? this.newOrder.items.map(i=>({ name: (i.name||'产品'), qty: Number(i.qty) || 1 })) : []
         if (items.length === 0) return this.$message.error('请至少添加一个项目')
-        const payload = { customer: this.newOrder.customer, amount: this.newOrder.amount, items, status: 3, address: this.newOrder.address, phone: this.newOrder.phone, ship_date: this.newOrder.ship_date, attachments: this.newOrder.attachments }
+        const payload = { customer: this.newOrder.customer, amount: this.newOrder.amount, items, status: 3, address: this.newOrder.address, phone: this.newOrder.phone, ship_date: this.formatDate(this.newOrder.ship_date), attachments: this.newOrder.attachments }
+        console.log('Submit create payload:', payload)
         const created = await this.create(payload)
         this.createDialog = false
         this.newOrder = { id:'', customer:'', amount:0, items:[], address:'', phone:'', ship_date:null, attachments:[] }
@@ -254,7 +293,8 @@ export default {
         try{
           const items = (this.newOrder.items && this.newOrder.items.length) ? this.newOrder.items.map(i=>({ name: (i.name||'产品'), qty: Number(i.qty) || 1 })) : []
           if (items.length === 0) return this.$message.error('请至少添加一个项目')
-          const updated = await this.$store.dispatch('orders/update', { id: this.editingId, customer: this.newOrder.customer, amount: this.newOrder.amount, items, status: 3, address: this.newOrder.address, phone: this.newOrder.phone, ship_date: this.newOrder.ship_date, attachments: this.newOrder.attachments })
+          const updated = await this.$store.dispatch('orders/update', { id: this.editingId, customer: this.newOrder.customer, amount: this.newOrder.amount, items, status: 3, address: this.newOrder.address, phone: this.newOrder.phone, ship_date: this.formatDate(this.newOrder.ship_date), attachments: this.newOrder.attachments })
+          console.log('Submit update payload:', { id: this.editingId, ship_date: this.formatDate(this.newOrder.ship_date) })
           this.$message.success('订单已修改并提交，进入待财务审核')
           this.createDialog = false
           this.editMode = false
@@ -285,11 +325,13 @@ export default {
       try{
         const items = (this.newOrder.items && this.newOrder.items.length) ? this.newOrder.items.map(i=>({ name: (i.name||'产品'), qty: Number(i.qty) || 1 })) : []
         if (items.length === 0) return this.$message.error('请至少添加一个项目')
+        const formattedDate = this.formatDate(this.newOrder.ship_date)
+        console.log('Submit draft payload:', { ship_date: formattedDate })
         if (this.editMode){
-          const updated = await this.$store.dispatch('orders/update', { id: this.editingId, customer: this.newOrder.customer, amount: this.newOrder.amount, items, status: 0, address: this.newOrder.address, phone: this.newOrder.phone, ship_date: this.newOrder.ship_date, attachments: this.newOrder.attachments })
+          const updated = await this.$store.dispatch('orders/update', { id: this.editingId, customer: this.newOrder.customer, amount: this.newOrder.amount, items, status: 0, address: this.newOrder.address, phone: this.newOrder.phone, ship_date: formattedDate, attachments: this.newOrder.attachments })
           this.$message.success('订单已暂存')
         } else {
-          const payload = { customer: this.newOrder.customer, amount: this.newOrder.amount, items, status: 0, address: this.newOrder.address, phone: this.newOrder.phone, ship_date: this.newOrder.ship_date, attachments: this.newOrder.attachments }
+          const payload = { customer: this.newOrder.customer, amount: this.newOrder.amount, items, status: 0, address: this.newOrder.address, phone: this.newOrder.phone, ship_date: formattedDate, attachments: this.newOrder.attachments }
           const created = await this.create(payload)
           this.$message.success('工单已暂存')
         }
@@ -372,6 +414,14 @@ export default {
         this.$message.error('上传失败：' + (data.error || '未知错误'))
       }
     },
+    handleUploadError(err, file){
+      console.error('Upload error:', err, file)
+      let errorMsg = '上传失败'
+      if (err && err.message) {
+        errorMsg += ': ' + err.message
+      }
+      this.$message.error(errorMsg)
+    },
     beforeUpload(file){
       // basic client-side validation: limit 10MB
       const max = 10 * 1024 * 1024
@@ -397,6 +447,13 @@ export default {
   },
   mounted(){
     this.fetchAll()
+    // 获取CSRF token，确保cookie被设置
+    axios.get('/api/csrf-token/').then(r => {
+      console.log('CSRF token cookie set successfully')
+    }).catch(err => {
+      console.error('Failed to get CSRF token:', err)
+    })
+    
     if (!this.modules || this.modules.length===0){
       axios.get('/api/modules/').then(r=>{
         this.$store.commit('auth/setModules', r.data.modules)

@@ -26,11 +26,14 @@ urlpatterns = [
     path('api/logout/', views.logout_view),
     path('api/modules/', views.modules_view),
     path('api/orders/', views.orders_list),
+    # upload must be BEFORE <str:order_id> to avoid "upload" being captured as order_id
+    path('api/orders/upload/', views.upload_file),
     # update order (sales modify and resubmit) must be before the <order_id> pattern
     path('api/orders/update/', views.update_order_view),
     path('api/orders/<str:order_id>/', views.order_detail),
     path('api/order/action/', views.order_action),
-    path('api/orders/upload/', views.upload_file),
+    # get CSRF token for file uploads
+    path('api/csrf-token/', views.csrf_token_view),
     # developer helper to import orders_data.json into DB (POST, staff only)
     path('api/import_orders/', views.import_orders_view),
     # temporary helper to set current user's role
